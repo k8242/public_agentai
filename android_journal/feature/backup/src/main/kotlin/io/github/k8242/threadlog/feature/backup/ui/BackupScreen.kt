@@ -4,6 +4,7 @@
 package io.github.k8242.threadlog.feature.backup.ui
 
 import android.app.Activity
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -25,6 +26,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.CloudSync
@@ -102,23 +104,13 @@ fun BackupScreen(
     LaunchedEffect(uiState.pendingSignInUrl) {
         val url = uiState.pendingSignInUrl ?: return@LaunchedEffect
         viewModel.consumePendingSignInUrl()
-        val parsedUri = Uri.parse(url)
-        val customTabsIntent = CustomTabsIntent.Builder()
-            .setShowTitle(true)
-            .setShareState(CustomTabsIntent.SHARE_STATE_OFF)
-            .setColorScheme(CustomTabsIntent.COLOR_SCHEME_SYSTEM)
-            .setDefaultColorSchemeParams(
-                CustomTabColorSchemeParams.Builder()
-                    .setToolbarColor(toolbarColorArgb)
-                    .build(),
-            )
-            .build()
-        if (context !is Activity) {
-            customTabsIntent.intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
-        runCatching {
-            customTabsIntent.launchUrl(context, parsedUri)
-        }.onFailure {
+        val launched = launchInCustomTab(
+            context = context,
+            url = url,
+            toolbarColorArgb = toolbarColorArgb,
+            hideShareAction = true,
+        )
+        if (!launched) {
             viewModel.cancelGoogleSignIn()
         }
     }
@@ -560,6 +552,16 @@ private fun CloudSyncCard(
     onUpdateCadence: (BackupCadence) -> Unit,
     onSignOut: () -> Unit,
 ) {
+    val context = LocalContext.current
+    val toolbarColorArgb = MaterialTheme.colorScheme.surface.toArgb()
+    val openInBrowser: (String) -> Unit = { url ->
+        launchInCustomTab(
+            context = context,
+            url = url,
+            toolbarColorArgb = toolbarColorArgb,
+            hideShareAction = false,
+        )
+    }
     val isNotConfigured = uiState.authState is GoogleAuthState.NotConfigured
     var showOAuthEditor by remember(isNotConfigured) { mutableStateOf(isNotConfigured) }
     var showLinkSheetDialog by remember { mutableStateOf(false) }
@@ -606,6 +608,7 @@ private fun CloudSyncCard(
                     currentClientId = uiState.googleOAuthClientId,
                     hasStoredClientSecret = uiState.hasStoredClientSecret,
                     enabled = !uiState.isBusy && !uiState.isSigningIn,
+                    onOpenUrl = openInBrowser,
                     onSave = { clientId, clientSecret ->
                         onSaveOAuthCredentials(clientId, clientSecret)
                         if (clientId.isNotBlank()) {
@@ -770,8 +773,9 @@ private fun CloudSyncCard(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
-                        Row(
+                        FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             OutlinedButton(
@@ -787,6 +791,18 @@ private fun CloudSyncCard(
                                 Text("Link Sheet")
                             }
                             if (linkedSheetId != null) {
+                                OutlinedButton(
+                                    onClick = { openInBrowser("$GOOGLE_SHEETS_OPEN_PREFIX$linkedSheetId") },
+                                    enabled = !uiState.isBusy,
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Open Sheet")
+                                }
                                 TextButton(
                                     onClick = onUnlinkSpreadsheet,
                                     enabled = !uiState.isBusy,
@@ -871,6 +887,7 @@ private fun OAuthSetupSection(
     currentClientId: String,
     hasStoredClientSecret: Boolean,
     enabled: Boolean,
+    onOpenUrl: (String) -> Unit,
     onSave: (String, String?) -> Unit,
 ) {
     var clientIdInput by remember(currentClientId) { mutableStateOf(currentClientId) }
@@ -893,9 +910,29 @@ private fun OAuthSetupSection(
                 fontWeight = FontWeight.SemiBold,
             )
             Text(
-                text = "Create a Desktop app OAuth 2.0 Client ID in Google Cloud Console with the Google Sheets & Drive APIs enabled.",
+                text = "Open Google Cloud Console below to enable APIs and create a Desktop app OAuth 2.0 Client ID, then paste the credentials here:",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            OAuthConsoleLinkRow(
+                label = "1. Enable Google Sheets API",
+                enabled = enabled,
+                onClick = { onOpenUrl(GOOGLE_CLOUD_ENABLE_SHEETS_API_URL) },
+            )
+            OAuthConsoleLinkRow(
+                label = "2. Enable Google Drive API",
+                enabled = enabled,
+                onClick = { onOpenUrl(GOOGLE_CLOUD_ENABLE_DRIVE_API_URL) },
+            )
+            OAuthConsoleLinkRow(
+                label = "3. OAuth Consent Screen (add yourself as Test User)",
+                enabled = enabled,
+                onClick = { onOpenUrl(GOOGLE_CLOUD_OAUTH_CONSENT_URL) },
+            )
+            OAuthConsoleLinkRow(
+                label = "4. Create OAuth Client ID (choose Desktop app)",
+                enabled = enabled,
+                onClick = { onOpenUrl(GOOGLE_CLOUD_CREATE_OAUTH_CLIENT_URL) },
             )
             OutlinedTextField(
                 value = clientIdInput,
@@ -938,6 +975,31 @@ private fun OAuthSetupSection(
                 Text("Save OAuth Config")
             }
         }
+    }
+}
+
+@Composable
+private fun OAuthConsoleLinkRow(
+    label: String,
+    enabled: Boolean,
+    onClick: () -> Unit,
+) {
+    OutlinedButton(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelLarge,
+            modifier = Modifier.weight(1f),
+        )
+        Spacer(modifier = Modifier.width(8.dp))
+        Icon(
+            imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+            contentDescription = null,
+            modifier = Modifier.size(16.dp),
+        )
     }
 }
 
@@ -1223,6 +1285,45 @@ private fun ResolutionChip(
     )
 }
 
+private fun launchInCustomTab(
+    context: Context,
+    url: String,
+    toolbarColorArgb: Int,
+    hideShareAction: Boolean = false,
+): Boolean {
+    val parsedUri = Uri.parse(url)
+    val builder = CustomTabsIntent.Builder()
+        .setShowTitle(true)
+        .setColorScheme(CustomTabsIntent.COLOR_SCHEME_SYSTEM)
+        .setDefaultColorSchemeParams(
+            CustomTabColorSchemeParams.Builder()
+                .setToolbarColor(toolbarColorArgb)
+                .build(),
+        )
+    if (hideShareAction) {
+        builder.setShareState(CustomTabsIntent.SHARE_STATE_OFF)
+    }
+    val customTabsIntent = builder.build()
+    if (context !is Activity) {
+        customTabsIntent.intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+    return runCatching {
+        customTabsIntent.launchUrl(context, parsedUri)
+        true
+    }.getOrDefault(false)
+}
+
 private const val MIME_CSV = "text/csv"
 private const val MIME_XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 private const val MIME_ZIP = "application/zip"
+
+private const val GOOGLE_CLOUD_ENABLE_SHEETS_API_URL =
+    "https://console.cloud.google.com/apis/library/sheets.googleapis.com"
+private const val GOOGLE_CLOUD_ENABLE_DRIVE_API_URL =
+    "https://console.cloud.google.com/apis/library/drive.googleapis.com"
+private const val GOOGLE_CLOUD_OAUTH_CONSENT_URL =
+    "https://console.cloud.google.com/apis/credentials/consent"
+private const val GOOGLE_CLOUD_CREATE_OAUTH_CLIENT_URL =
+    "https://console.cloud.google.com/apis/credentials/oauthclient"
+private const val GOOGLE_SHEETS_OPEN_PREFIX =
+    "https://docs.google.com/spreadsheets/d/"
