@@ -22,6 +22,15 @@ subprojects {
         if (!trustStorePassword.isNullOrBlank()) {
             systemProperty("javax.net.ssl.trustStorePassword", trustStorePassword)
         }
+        val robolectricRepoUrl = System.getProperty("robolectric.dependency.repo.url")
+            ?: if (System.getenv("CI") == "true") {
+                "https://maven-central.storage-download.googleapis.com/maven2"
+            } else {
+                null
+            }
+        if (!robolectricRepoUrl.isNullOrBlank()) {
+            systemProperty("robolectric.dependency.repo.url", robolectricRepoUrl)
+        }
     }
 }
 
