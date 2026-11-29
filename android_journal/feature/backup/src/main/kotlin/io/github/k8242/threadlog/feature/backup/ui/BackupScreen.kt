@@ -3,11 +3,13 @@
 
 package io.github.k8242.threadlog.feature.backup.ui
 
+import android.app.Activity
 import android.content.Intent
 import android.net.Uri
-import android.os.Bundle
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.browser.customtabs.CustomTabColorSchemeParams
+import androidx.browser.customtabs.CustomTabsIntent
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -63,6 +65,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -91,6 +94,7 @@ fun BackupScreen(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val contentResolver = context.contentResolver
+    val toolbarColorArgb = MaterialTheme.colorScheme.surface.toArgb()
 
     var pendingImportFormat by remember { mutableStateOf<BackupFormat?>(null) }
     var showWhatsAppPasteDialog by remember { mutableStateOf(false) }
@@ -98,16 +102,22 @@ fun BackupScreen(
     LaunchedEffect(uiState.pendingSignInUrl) {
         val url = uiState.pendingSignInUrl ?: return@LaunchedEffect
         viewModel.consumePendingSignInUrl()
-        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
-            putExtras(
-                Bundle().apply {
-                    putBinder("android.support.customtabs.extra.SESSION", null)
-                },
+        val parsedUri = Uri.parse(url)
+        val customTabsIntent = CustomTabsIntent.Builder()
+            .setShowTitle(true)
+            .setShareState(CustomTabsIntent.SHARE_STATE_OFF)
+            .setColorScheme(CustomTabsIntent.COLOR_SCHEME_SYSTEM)
+            .setDefaultColorSchemeParams(
+                CustomTabColorSchemeParams.Builder()
+                    .setToolbarColor(toolbarColorArgb)
+                    .build(),
             )
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            .build()
+        if (context !is Activity) {
+            customTabsIntent.intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         runCatching {
-            context.startActivity(intent)
+            customTabsIntent.launchUrl(context, parsedUri)
         }.onFailure {
             viewModel.cancelGoogleSignIn()
         }

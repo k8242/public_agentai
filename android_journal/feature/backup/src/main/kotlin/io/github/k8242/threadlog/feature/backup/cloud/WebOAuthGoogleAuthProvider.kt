@@ -214,10 +214,14 @@ class WebOAuthGoogleAuthProvider internal constructor(
 
     override suspend fun handleRedirectUri(uri: String): Result<String?> = withContext(ioDispatcher) {
         runCatching {
+            val params = parseQueryParameters(uri)
+            if (params["completed"] == "1") {
+                return@runCatching tokenStore.readTokens()?.email
+            }
+
             val session = synchronized(sessionLock) { pendingSession }
                 ?: throw IllegalStateException("No pending Google sign-in session.")
 
-            val params = parseQueryParameters(uri)
             val error = params["error"]
             if (!error.isNullOrBlank()) {
                 val description = params["error_description"]
@@ -436,7 +440,8 @@ class WebOAuthGoogleAuthProvider internal constructor(
                 statusLine = "HTTP/1.1 200 OK",
                 htmlBody = buildResultHtml(
                     title = "Signed In",
-                    message = "Signed in to ThreadLog! You can close this browser tab and return to the app.",
+                    message = "Signed in to ThreadLog! Returning to the app...",
+                    autoReturnToApp = true,
                 ),
             )
             return code
@@ -607,26 +612,46 @@ class WebOAuthGoogleAuthProvider internal constructor(
         output.flush()
     }
 
-    private fun buildResultHtml(title: String, message: String): String = """
-        <!DOCTYPE html>
-        <html lang="en">
-        <head>
-          <meta charset="utf-8"/>
-          <meta name="viewport" content="width=device-width, initial-scale=1"/>
-          <title>$title - ThreadLog</title>
-          <style>
-            body { font-family: system-ui, -apple-system, sans-serif; padding: 32px; text-align: center; color: #1f2937; }
-            .card { max-width: 420px; margin: 40px auto; padding: 24px; border-radius: 12px; background: #f3f4f6; }
-          </style>
-        </head>
-        <body>
-          <div class="card">
-            <h2>$title</h2>
-            <p>$message</p>
-          </div>
-        </body>
-        </html>
-    """.trimIndent()
+    private fun buildResultHtml(
+        title: String,
+        message: String,
+        autoReturnToApp: Boolean = false,
+    ): String {
+        val returnUrl = "io.github.k8242.threadlog://oauth2redirect?completed=1"
+        val refreshTag = if (autoReturnToApp) {
+            """  <meta http-equiv="refresh" content="0;url=$returnUrl"/>"""
+        } else {
+            ""
+        }
+        val returnLink = if (autoReturnToApp) {
+            """    <p><a class="btn" href="$returnUrl">Return to ThreadLog</a></p>"""
+        } else {
+            ""
+        }
+        return """
+            <!DOCTYPE html>
+            <html lang="en">
+            <head>
+              <meta charset="utf-8"/>
+              <meta name="viewport" content="width=device-width, initial-scale=1"/>
+            $refreshTag
+              <title>$title - ThreadLog</title>
+              <style>
+                body { font-family: system-ui, -apple-system, sans-serif; padding: 32px; text-align: center; color: #1f2937; }
+                .card { max-width: 420px; margin: 40px auto; padding: 24px; border-radius: 12px; background: #f3f4f6; }
+                .btn { display: inline-block; margin-top: 12px; padding: 10px 18px; border-radius: 8px; background: #1d4ed8; color: #fff; text-decoration: none; font-weight: 600; }
+              </style>
+            </head>
+            <body>
+              <div class="card">
+                <h2>$title</h2>
+                <p>$message</p>
+            $returnLink
+              </div>
+            </body>
+            </html>
+        """.trimIndent()
+    }
 
     private data class PendingAuthSession(
         val serverSocket: ServerSocket,
