@@ -361,18 +361,26 @@ class DefaultBackupDataGateway @Inject constructor(
                 val trimmed = mediaToken.trim()
                 if (trimmed.isEmpty()) continue
                 val parts = trimmed.split(':')
-                val primaryKey = parts.getOrNull(0).orEmpty()
-                val sha256Hint = parts.getOrNull(1).orEmpty()
+                val primaryKey = parts.getOrNull(0)?.trim().orEmpty()
+                val sha256Hint = parts.getOrNull(1)?.trim().orEmpty()
 
                 val pending = downloadedMedia[trimmed]
                     ?: downloadedMedia[primaryKey]
                     ?: downloadedMedia[sha256Hint]
+                    ?: downloadedMedia[sha256Hint.lowercase(Locale.ROOT)]
                     ?: continue
 
                 if (pending.sha256 in existingSha256s) continue
                 existingSha256s += pending.sha256
 
-                val driveFileId = if (parts.size >= 3 && primaryKey.isNotBlank()) primaryKey else null
+                val isLocalPath = primaryKey.startsWith("media/") ||
+                    primaryKey.contains('/') ||
+                    primaryKey.contains('\\')
+                val driveFileId = if (parts.size >= 3 && !isLocalPath && primaryKey.isNotBlank()) {
+                    primaryKey
+                } else {
+                    null
+                }
                 newAttachments += AttachmentEntity(
                     id = UuidV7.generate(nowMs),
                     entryId = targetEntryId,

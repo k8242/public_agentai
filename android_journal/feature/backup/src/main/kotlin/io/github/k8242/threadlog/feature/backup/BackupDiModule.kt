@@ -7,7 +7,9 @@ import io.github.k8242.threadlog.core.model.contract.BackupScheduler
 import io.github.k8242.threadlog.core.model.contract.GoogleAuthProvider
 import io.github.k8242.threadlog.feature.backup.cloud.GoogleDriveClient
 import io.github.k8242.threadlog.feature.backup.cloud.GoogleSheetsClient
-import io.github.k8242.threadlog.feature.backup.cloud.PlayServicesGoogleAuthProvider
+import io.github.k8242.threadlog.feature.backup.cloud.KeystoreOAuthTokenStore
+import io.github.k8242.threadlog.feature.backup.cloud.OAuthTokenStore
+import io.github.k8242.threadlog.feature.backup.cloud.WebOAuthGoogleAuthProvider
 import dagger.Binds
 import dagger.Module
 import dagger.Provides
@@ -81,5 +83,9 @@ abstract class BackupBindingsModule {
 
     @Binds
     @Singleton
-    abstract fun bindGoogleAuthProvider(impl: PlayServicesGoogleAuthProvider): GoogleAuthProvider
+    abstract fun bindOAuthTokenStore(impl: KeystoreOAuthTokenStore): OAuthTokenStore
+
+    @Binds
+    @Singleton
+    abstract fun bindGoogleAuthProvider(impl: WebOAuthGoogleAuthProvider): GoogleAuthProvider
 }

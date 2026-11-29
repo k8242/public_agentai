@@ -9,6 +9,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import io.github.k8242.threadlog.core.model.BackupCadence
 import io.github.k8242.threadlog.core.model.BackupFormat
+import io.github.k8242.threadlog.core.model.CloudSyncOutcome
 import io.github.k8242.threadlog.core.model.ConflictResolution
 import io.github.k8242.threadlog.core.model.SyncDiffPreview
 import io.github.k8242.threadlog.core.model.TaskStatus
@@ -32,6 +33,7 @@ import java.time.ZoneId
 import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -47,6 +49,12 @@ import kotlinx.coroutines.withContext
 data class BackupUiState(
     val authState: GoogleAuthState = GoogleAuthState.NotConfigured,
     val settings: UserSettings = UserSettings(),
+    val googleOAuthClientId: String = "",
+    val hasStoredClientSecret: Boolean = false,
+    val lastBackupSuccessAtMs: Long = 0L,
+    val lastBackupError: String? = null,
+    val isSigningIn: Boolean = false,
+    val pendingSignInUrl: String? = null,
     val isBusy: Boolean = false,
     val statusMessage: String? = null,
     val errorMessage: String? = null,
@@ -67,11 +75,17 @@ class BackupViewModel @Inject constructor(
     private val backupScheduler: BackupScheduler,
 ) : ViewModel() {
 
-    private val _uiState = MutableStateFlow(BackupUiState())
+    private val _uiState = MutableStateFlow(
+        BackupUiState(
+            hasStoredClientSecret = googleAuthProvider.hasStoredClientSecret(),
+        ),
+    )
     val uiState: StateFlow<BackupUiState> = _uiState.asStateFlow()
 
     /** Cached `(createdAtMs, normalizedBodyRaw)` keys of existing active entries for WhatsApp deduplication. */
     private var existingEntryKeys: Set<Pair<Long, String>> = emptySet()
+
+    private var signInJob: Job? = null
 
     init {
         viewModelScope.launch {
@@ -85,10 +99,19 @@ class BackupViewModel @Inject constructor(
                     current.copy(
                         authState = authState,
                         settings = settings,
+                        googleOAuthClientId = settings.googleOAuthClientId.orEmpty(),
+                        hasStoredClientSecret = googleAuthProvider.hasStoredClientSecret(),
+                        lastBackupSuccessAtMs = settings.lastBackupSuccessAtMs,
+                        lastBackupError = settings.lastBackupError,
                     )
                 }
             }
         }
+    }
+
+    override fun onCleared() {
+        googleAuthProvider.cancelPendingSignIn()
+        super.onCleared()
     }
 
     fun exportToUri(
@@ -176,6 +199,229 @@ class BackupViewModel @Inject constructor(
                         it.copy(
                             isBusy = false,
                             errorMessage = error.message ?: "Failed to read backup file.",
+                        )
+                    }
+                },
+            )
+        }
+    }
+
+    // ---- Google OAuth 2.0 PKCE & 2-Way Cloud Sync ----
+
+    fun saveOAuthCredentials(clientId: String, clientSecret: String?) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBusy = true, statusMessage = null, errorMessage = null) }
+            runCatching {
+                googleAuthProvider.updateOAuthCredentials(
+                    clientId = clientId.trim(),
+                    clientSecret = clientSecret?.trim()?.takeIf { it.isNotEmpty() },
+                )
+            }.fold(
+                onSuccess = {
+                    val configured = clientId.trim().isNotEmpty() || googleAuthProvider.isConfigured()
+                    _uiState.update {
+                        it.copy(
+                            isBusy = false,
+                            googleOAuthClientId = clientId.trim(),
+                            hasStoredClientSecret = googleAuthProvider.hasStoredClientSecret(),
+                            statusMessage = if (configured) {
+                                "Google OAuth settings saved."
+                            } else {
+                                "Google OAuth settings cleared."
+                            },
+                        )
+                    }
+                },
+                onFailure = { error ->
+                    _uiState.update {
+                        it.copy(
+                            isBusy = false,
+                            errorMessage = error.message ?: "Failed to save OAuth settings.",
+                        )
+                    }
+                },
+            )
+        }
+    }
+
+    fun startGoogleSignIn() {
+        signInJob?.cancel()
+        signInJob = viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    isSigningIn = true,
+                    pendingSignInUrl = null,
+                    statusMessage = null,
+                    errorMessage = null,
+                )
+            }
+            val urlResult = googleAuthProvider.prepareWebSignInUrl()
+            val url = urlResult.getOrElse { error ->
+                _uiState.update {
+                    it.copy(
+                        isSigningIn = false,
+                        errorMessage = error.message ?: "Unable to start Google sign-in.",
+                    )
+                }
+                return@launch
+            }
+
+            _uiState.update { it.copy(pendingSignInUrl = url) }
+
+            val signInResult = try {
+                googleAuthProvider.awaitPendingSignIn()
+            } catch (ce: CancellationException) {
+                throw ce
+            }
+
+            signInResult.fold(
+                onSuccess = { email ->
+                    _uiState.update {
+                        it.copy(
+                            isSigningIn = false,
+                            pendingSignInUrl = null,
+                            statusMessage = "Signed in as ${email ?: "Google account"}. Starting sync...",
+                        )
+                    }
+                    backupScheduler.updateSchedule(_uiState.value.settings.scheduledBackupCadence)
+                    runTwoWaySync()
+                },
+                onFailure = { error ->
+                    _uiState.update {
+                        it.copy(
+                            isSigningIn = false,
+                            pendingSignInUrl = null,
+                            errorMessage = error.message ?: "Google sign-in failed.",
+                        )
+                    }
+                },
+            )
+        }
+    }
+
+    fun consumePendingSignInUrl() {
+        _uiState.update { it.copy(pendingSignInUrl = null) }
+    }
+
+    fun cancelGoogleSignIn() {
+        googleAuthProvider.cancelPendingSignIn()
+        signInJob?.cancel()
+        signInJob = null
+        _uiState.update {
+            it.copy(
+                isSigningIn = false,
+                pendingSignInUrl = null,
+                statusMessage = "Google sign-in cancelled.",
+            )
+        }
+    }
+
+    fun syncNow() {
+        viewModelScope.launch {
+            runTwoWaySync()
+        }
+    }
+
+    private suspend fun runTwoWaySync() {
+        _uiState.update { it.copy(isBusy = true, statusMessage = null, errorMessage = null) }
+        backupCoordinator.syncWithGoogleSheets().fold(
+            onSuccess = { outcome ->
+                when (outcome) {
+                    is CloudSyncOutcome.Synced -> {
+                        val message = if (outcome.mergedRemoteCount > 0) {
+                            "Synced with Google Sheets (merged ${outcome.mergedRemoteCount} remote change(s), ${outcome.meta.entryCount} entries)."
+                        } else {
+                            "Synced ${outcome.meta.entryCount} entries with Google Sheets."
+                        }
+                        _uiState.update {
+                            it.copy(
+                                isBusy = false,
+                                statusMessage = message,
+                                errorMessage = null,
+                            )
+                        }
+                    }
+
+                    is CloudSyncOutcome.UpToDate -> {
+                        _uiState.update {
+                            it.copy(
+                                isBusy = false,
+                                statusMessage = "Already up to date with Google Sheets.",
+                                errorMessage = null,
+                            )
+                        }
+                    }
+
+                    is CloudSyncOutcome.ConflictsDetected -> {
+                        val diff = outcome.diffPreview
+                        val defaultResolutions = diff.conflicts
+                            .associate { it.diffKey to ConflictResolution.KEEP_PHONE }
+                        _uiState.update {
+                            it.copy(
+                                isBusy = false,
+                                pendingDiff = diff,
+                                conflictResolutions = defaultResolutions,
+                                stagedMedia = emptyMap(),
+                                errorMessage = "Sync paused: ${diff.conflicts.size} conflict(s) need review below.",
+                            )
+                        }
+                    }
+                }
+            },
+            onFailure = { error ->
+                _uiState.update {
+                    it.copy(
+                        isBusy = false,
+                        errorMessage = error.message ?: "Google Sheets sync failed.",
+                    )
+                }
+            },
+        )
+    }
+
+    fun linkSpreadsheet(input: String) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBusy = true, statusMessage = null, errorMessage = null) }
+            backupCoordinator.linkSpreadsheetId(input).fold(
+                onSuccess = { sheetId ->
+                    _uiState.update {
+                        it.copy(
+                            isBusy = false,
+                            statusMessage = "Linked Google Sheet ($sheetId).",
+                        )
+                    }
+                },
+                onFailure = { error ->
+                    _uiState.update {
+                        it.copy(
+                            isBusy = false,
+                            errorMessage = error.message ?: "Failed to link Google Sheet.",
+                        )
+                    }
+                },
+            )
+        }
+    }
+
+    fun unlinkSpreadsheet() {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBusy = true, statusMessage = null, errorMessage = null) }
+            runCatching {
+                backupCoordinator.unlinkSpreadsheet()
+            }.fold(
+                onSuccess = {
+                    _uiState.update {
+                        it.copy(
+                            isBusy = false,
+                            statusMessage = "Unlinked Google Sheet.",
+                        )
+                    }
+                },
+                onFailure = { error ->
+                    _uiState.update {
+                        it.copy(
+                            isBusy = false,
+                            errorMessage = error.message ?: "Failed to unlink Google Sheet.",
                         )
                     }
                 },
@@ -299,6 +545,7 @@ class BackupViewModel @Inject constructor(
                 it.copy(
                     statusMessage = when (cadence) {
                         BackupCadence.OFF -> "Scheduled cloud backup disabled."
+                        BackupCadence.SMART -> "Smart auto-backup enabled (hourly when active, daily when idle)."
                         BackupCadence.DAILY -> "Daily scheduled cloud backup enabled."
                         BackupCadence.WEEKLY -> "Weekly scheduled cloud backup enabled."
                     },
@@ -309,8 +556,18 @@ class BackupViewModel @Inject constructor(
     }
 
     fun signOut() {
+        signInJob?.cancel()
+        signInJob = null
         viewModelScope.launch {
-            _uiState.update { it.copy(isBusy = true, statusMessage = null, errorMessage = null) }
+            _uiState.update {
+                it.copy(
+                    isBusy = true,
+                    isSigningIn = false,
+                    pendingSignInUrl = null,
+                    statusMessage = null,
+                    errorMessage = null,
+                )
+            }
             googleAuthProvider.signOut()
             _uiState.update {
                 it.copy(

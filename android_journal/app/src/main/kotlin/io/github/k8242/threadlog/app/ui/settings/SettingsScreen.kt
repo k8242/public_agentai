@@ -266,27 +266,31 @@ fun SettingsScreen(
 
             HorizontalDivider()
 
-            Text(
-                text = "Scheduled Backup Cadence",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
-            )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                BackupCadence.entries.forEach { cadence ->
-                    FilterChip(
-                        selected = userSettings.scheduledBackupCadence == cadence,
-                        onClick = { viewModel.setScheduledBackupCadence(cadence) },
-                        label = {
-                            Text(
-                                when (cadence) {
-                                    BackupCadence.OFF -> "Off"
-                                    BackupCadence.DAILY -> "Daily"
-                                    BackupCadence.WEEKLY -> "Weekly"
-                                },
-                            )
-                        },
-                    )
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "Scheduled Backup Cadence",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    BackupCadenceChipOrder.forEach { cadence ->
+                        FilterChip(
+                            selected = userSettings.scheduledBackupCadence == cadence,
+                            onClick = { viewModel.setScheduledBackupCadence(cadence) },
+                            label = {
+                                Text(backupCadenceLabel(cadence))
+                            },
+                        )
+                    }
                 }
+                Text(
+                    text = "Smart backs up hourly while actively in use and daily while inactive.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
 
             HorizontalDivider()
@@ -393,4 +397,18 @@ private fun SettingsToggleRow(
             onCheckedChange = onCheckedChange,
         )
     }
+}
+
+internal val BackupCadenceChipOrder: List<BackupCadence> = listOf(
+    BackupCadence.SMART,
+    BackupCadence.DAILY,
+    BackupCadence.WEEKLY,
+    BackupCadence.OFF,
+)
+
+internal fun backupCadenceLabel(cadence: BackupCadence): String = when (cadence) {
+    BackupCadence.SMART -> "Smart"
+    BackupCadence.DAILY -> "Daily"
+    BackupCadence.WEEKLY -> "Weekly"
+    BackupCadence.OFF -> "Off"
 }

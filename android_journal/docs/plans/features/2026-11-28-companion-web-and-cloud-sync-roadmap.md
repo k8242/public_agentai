@@ -2,9 +2,9 @@
 
 This roadmap documents all three stages of ThreadLog's multi-device web and cloud sync architecture:
 
-1. **Stage 1 (Implemented first):** Android-hosted **Wi-Fi Companion Server** + **Shared Companion Web UI** (`android_journal/companion_web/`).
-2. **Stage 2 (Planned next):** **Client-Side Web OAuth 2.0 (PKCE)** + **Safe 2-Way Google Sheets & Drive Sync** on Android (no Play Services, no backend server).
-3. **Stage 3 (Planned after Stage 2):** **Standalone Cloud Web App** hosted on **GitHub Pages** (or `http://localhost`) talking directly to Google Sheets & Drive via the exact same shared web frontend.
+1. **Stage 1 (Implemented — `7aca88d`):** Android-hosted **Wi-Fi Companion Server** + **Shared Companion Web UI** (`android_journal/companion_web/`).
+2. **Stage 2 (Implemented):** **Client-Side Web OAuth 2.0 (PKCE)** + **Safe 2-Way Google Sheets & Drive Sync** + **Adaptive Smart Backup Cadence** (hourly while actively in use, daily while inactive) on Android (no Play Services, no backend server).
+3. **Stage 3 (Planned next):** **Standalone Cloud Web App** hosted on **GitHub Pages** (or `http://localhost`) talking directly to Google Sheets & Drive via the exact same shared web frontend.
 
 ---
 
@@ -67,7 +67,7 @@ The Companion Web UI lives in [`android_journal/companion_web/`](../../../compan
 
 ---
 
-## Stage 2: Client-Side Web OAuth 2.0 (PKCE) & Safe 2-Way Google Sheets / Drive Sync *(Planned — Not Implemented Yet)*
+## Stage 2: Client-Side Web OAuth 2.0 (PKCE) & Safe 2-Way Google Sheets / Drive Sync
 
 ### 2.1 Pure Client-Side Web OAuth 2.0 on Android (No Play Services, No Backend)
 - Replace deprecated [`PlayServicesGoogleAuthProvider`](../../../feature/backup/src/main/kotlin/io/github/k8242/threadlog/feature/backup/cloud/PlayServicesGoogleAuthProvider.kt) (`play-services-auth`) with a pure **OAuth 2.0 Authorization Code + PKCE** flow:
@@ -93,10 +93,15 @@ The Companion Web UI lives in [`android_journal/companion_web/`](../../../compan
        - **Zero conflicts:** automatically download missing media from `ThreadLog_Media/`, apply remote additions/edits/deletions into Room (`applyMergeRestore`), then push the merged snapshot back up and record the new `lastRemoteChecksum`.
        - **Conflicts detected:** halt push immediately (never overwrite remote edits!) and surface the existing conflict-resolution diff UI (`KEEP_PHONE` / `KEEP_SHEET` / `KEEP_BOTH`).
     3. If `remote.meta.checksum == lastRemoteChecksum` and local changes exist, push directly.
-- **Sync Triggers:**
-  - Manual **"Sync Now"** in Backup screen + quick status/action in the drawer.
-  - Upgrade [`ScheduledBackupWorker`](../../../feature/backup/src/main/kotlin/io/github/k8242/threadlog/feature/backup/ScheduledBackupWorker.kt) from push-only to safe 2-way sync (with optional hourly / daily / weekly cadence and optional sync-on-foreground).
-  - Fix minor `DefaultBackupDataGateway` edge case where local `media/...` paths with 3 colon-separated parts could be misread as Drive file IDs during offline restore.
+- **Sync Triggers & Adaptive Smart Backup Cadence (`BackupCadence.SMART` — Default):**
+  - **Hourly when actively in use, Daily when inactive:**
+    - `WorkManagerBackupScheduler` schedules `ScheduledBackupWorker` on a 1-hour periodic interval (`NetworkType.CONNECTED`) when `BackupCadence.SMART` is active (the default whenever a Google account is connected).
+    - `ScheduledBackupWorker` checks `lastUserActivityAtMs` (updated on foreground resume and entry edits) and `lastBackupSuccessAtMs`:
+      - **Active window** (app in foreground or active within the last 2 hours): runs safe 2-way `syncWithGoogleSheets()` every ~1 hour (`>= 55 min` since last success).
+      - **Inactive / idle** (no app activity for > 2 hours): skips hourly ticks until `>= 23 hours` have elapsed since last backup, guaranteeing reliable **daily** backups when idle with minimal battery/quota use.
+    - **Foreground catch-up:** Resuming the app records activity and triggers an immediate network-constrained catch-up sync if `>= 1 hour` has elapsed under `SMART` (or `>= 24 hours` under `DAILY`), guarding against Android Doze delays.
+  - Manual **"Sync Now (2-Way)"** in `BackupScreen` + configurable `Smart`, `Daily`, `Weekly`, `Off` cadence chips in both `BackupScreen` and `SettingsScreen`.
+  - Fix `DefaultBackupDataGateway` edge case so local `media/...` paths with 3 colon-separated parts are never misclassified as Drive file IDs during offline restore.
 
 ---
 

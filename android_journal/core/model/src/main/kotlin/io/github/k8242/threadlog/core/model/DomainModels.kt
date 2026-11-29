@@ -228,7 +228,7 @@ data class UserSettings(
     val offlineOnlyLinks: Boolean = false,
     val showHiddenAutoTagsInChat: Boolean = false,
     val showHiddenPlaceholderMessages: Boolean = false,
-    val scheduledBackupCadence: BackupCadence = BackupCadence.OFF,
+    val scheduledBackupCadence: BackupCadence = BackupCadence.SMART,
     val linkedSpreadsheetId: String? = null,
     val linkedMediaFolderId: String? = null,
     val lastExportIso: String? = null,
@@ -236,4 +236,9 @@ data class UserSettings(
     val colorScheme: AppColorScheme = AppColorScheme.TEAL,
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val tagSortOrder: TagSortOrder = TagSortOrder.RECENT,
+    val googleOAuthClientId: String? = null,
+    val lastRemoteChecksum: String? = null,
+    val lastBackupSuccessAtMs: Long = 0L,
+    val lastUserActivityAtMs: Long = 0L,
+    val lastBackupError: String? = null,
 )

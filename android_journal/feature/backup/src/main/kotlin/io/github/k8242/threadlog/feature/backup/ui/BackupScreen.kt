@@ -3,6 +3,9 @@
 
 package io.github.k8242.threadlog.feature.backup.ui
 
+import android.content.Intent
+import android.net.Uri
+import android.os.Bundle
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -26,12 +29,17 @@ import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.FolderZip
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Link
+import androidx.compose.material.icons.filled.LinkOff
+import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.TableChart
 import androidx.compose.material.icons.filled.Upload
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.outlined.Menu
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -41,12 +49,14 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -55,6 +65,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -66,6 +77,10 @@ import io.github.k8242.threadlog.core.model.EntryDiffItem
 import io.github.k8242.threadlog.core.model.SyncDiffPreview
 import io.github.k8242.threadlog.core.model.contract.GoogleAuthState
 import io.github.k8242.threadlog.core.parser.WhatsAppDateOrder
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 
 @Composable
 fun BackupScreen(
@@ -79,6 +94,24 @@ fun BackupScreen(
 
     var pendingImportFormat by remember { mutableStateOf<BackupFormat?>(null) }
     var showWhatsAppPasteDialog by remember { mutableStateOf(false) }
+
+    LaunchedEffect(uiState.pendingSignInUrl) {
+        val url = uiState.pendingSignInUrl ?: return@LaunchedEffect
+        viewModel.consumePendingSignInUrl()
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+            putExtras(
+                Bundle().apply {
+                    putBinder("android.support.customtabs.extra.SESSION", null)
+                },
+            )
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        runCatching {
+            context.startActivity(intent)
+        }.onFailure {
+            viewModel.cancelGoogleSignIn()
+        }
+    }
 
     val exportCsvLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument(MIME_CSV),
@@ -156,8 +189,14 @@ fun BackupScreen(
         onMaskAllWhatsAppCredentials = viewModel::maskAllWhatsAppCredentials,
         onConfirmWhatsAppImport = viewModel::confirmWhatsAppImport,
         onDismissWhatsAppImport = viewModel::dismissWhatsAppImport,
+        onSaveOAuthCredentials = viewModel::saveOAuthCredentials,
+        onStartGoogleSignIn = viewModel::startGoogleSignIn,
+        onCancelGoogleSignIn = viewModel::cancelGoogleSignIn,
+        onSyncNow = viewModel::syncNow,
         onPushCloudBackup = viewModel::pushToGoogleSheets,
         onPullCloudPreview = viewModel::previewGoogleSheetsPull,
+        onLinkSpreadsheet = viewModel::linkSpreadsheet,
+        onUnlinkSpreadsheet = viewModel::unlinkSpreadsheet,
         onUpdateCadence = viewModel::updateCadence,
         onSignOut = viewModel::signOut,
         onSetConflictResolution = viewModel::setConflictResolution,
@@ -199,8 +238,14 @@ fun BackupScreen(
     onMaskAllWhatsAppCredentials: () -> Unit = {},
     onConfirmWhatsAppImport: () -> Unit = {},
     onDismissWhatsAppImport: () -> Unit = {},
+    onSaveOAuthCredentials: (String, String?) -> Unit = { _, _ -> },
+    onStartGoogleSignIn: () -> Unit = {},
+    onCancelGoogleSignIn: () -> Unit = {},
+    onSyncNow: () -> Unit = {},
     onPushCloudBackup: () -> Unit,
     onPullCloudPreview: () -> Unit,
+    onLinkSpreadsheet: (String) -> Unit = {},
+    onUnlinkSpreadsheet: () -> Unit = {},
     onUpdateCadence: (BackupCadence) -> Unit,
     onSignOut: () -> Unit,
     onSetConflictResolution: (String, ConflictResolution) -> Unit,
@@ -301,8 +346,14 @@ fun BackupScreen(
 
             CloudSyncCard(
                 uiState = uiState,
+                onSaveOAuthCredentials = onSaveOAuthCredentials,
+                onStartGoogleSignIn = onStartGoogleSignIn,
+                onCancelGoogleSignIn = onCancelGoogleSignIn,
+                onSyncNow = onSyncNow,
                 onPushCloudBackup = onPushCloudBackup,
                 onPullCloudPreview = onPullCloudPreview,
+                onLinkSpreadsheet = onLinkSpreadsheet,
+                onUnlinkSpreadsheet = onUnlinkSpreadsheet,
                 onUpdateCadence = onUpdateCadence,
                 onSignOut = onSignOut,
             )
@@ -488,11 +539,21 @@ private fun OfflineFormatRow(
 @Composable
 private fun CloudSyncCard(
     uiState: BackupUiState,
+    onSaveOAuthCredentials: (String, String?) -> Unit,
+    onStartGoogleSignIn: () -> Unit,
+    onCancelGoogleSignIn: () -> Unit,
+    onSyncNow: () -> Unit,
     onPushCloudBackup: () -> Unit,
     onPullCloudPreview: () -> Unit,
+    onLinkSpreadsheet: (String) -> Unit,
+    onUnlinkSpreadsheet: () -> Unit,
     onUpdateCadence: (BackupCadence) -> Unit,
     onSignOut: () -> Unit,
 ) {
+    val isNotConfigured = uiState.authState is GoogleAuthState.NotConfigured
+    var showOAuthEditor by remember(isNotConfigured) { mutableStateOf(isNotConfigured) }
+    var showLinkSheetDialog by remember { mutableStateOf(false) }
+
     ElevatedCard(modifier = Modifier.fillMaxWidth()) {
         Column(
             modifier = Modifier
@@ -500,7 +561,10 @@ private fun CloudSyncCard(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
                 Icon(
                     imageVector = when (uiState.authState) {
                         is GoogleAuthState.Connected -> Icons.Default.CloudDone
@@ -512,20 +576,39 @@ private fun CloudSyncCard(
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
-                    text = "Google Sheets & Drive Sync (Optional)",
+                    text = "Google Sheets & Drive Sync",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.weight(1f),
+                )
+                if (!isNotConfigured) {
+                    TextButton(
+                        onClick = { showOAuthEditor = !showOAuthEditor },
+                        enabled = !uiState.isBusy && !uiState.isSigningIn,
+                    ) {
+                        Text(if (showOAuthEditor) "Hide Config" else "Edit OAuth Config")
+                    }
+                }
+            }
+
+            if (isNotConfigured || showOAuthEditor) {
+                OAuthSetupSection(
+                    currentClientId = uiState.googleOAuthClientId,
+                    hasStoredClientSecret = uiState.hasStoredClientSecret,
+                    enabled = !uiState.isBusy && !uiState.isSigningIn,
+                    onSave = { clientId, clientSecret ->
+                        onSaveOAuthCredentials(clientId, clientSecret)
+                        if (clientId.isNotBlank()) {
+                            showOAuthEditor = false
+                        }
+                    },
                 )
             }
 
             when (val auth = uiState.authState) {
                 GoogleAuthState.NotConfigured -> {
                     Text(
-                        text = "Cloud sync is not configured in this build. Offline CSV, XLSX, and ZIP+Media backups above work immediately with no account required.",
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                    Text(
-                        text = "To enable optional Google Sheets & Drive sync (scoped strictly to drive.file), set GOOGLE_WEB_CLIENT_ID in your build configuration.",
+                        text = "Offline CSV, XLSX, and ZIP+Media backups above work immediately with no Google account required.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -533,9 +616,43 @@ private fun CloudSyncCard(
 
                 GoogleAuthState.SignedOut -> {
                     Text(
-                        text = "Signed out. Connect a Google account with drive.file permission to push a 3-tab Sheet and media folder, or use offline exports above.",
+                        text = "Connect a Google account (strictly limited to drive.file) for safe 2-way Google Sheets & Drive sync.",
                         style = MaterialTheme.typography.bodyMedium,
                     )
+                    if (uiState.isSigningIn) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(20.dp),
+                                strokeWidth = 2.dp,
+                            )
+                            Text(
+                                text = "Waiting for browser sign-in...",
+                                style = MaterialTheme.typography.bodyMedium,
+                                modifier = Modifier.weight(1f),
+                            )
+                            OutlinedButton(onClick = onCancelGoogleSignIn) {
+                                Text("Cancel")
+                            }
+                        }
+                    } else {
+                        Button(
+                            onClick = onStartGoogleSignIn,
+                            enabled = !uiState.isBusy,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.CloudSync,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Sign in with Google")
+                        }
+                    }
                 }
 
                 is GoogleAuthState.Connected -> {
@@ -544,21 +661,66 @@ private fun CloudSyncCard(
                         style = MaterialTheme.typography.bodyMedium,
                         fontWeight = FontWeight.Medium,
                     )
-                    uiState.settings.linkedSpreadsheetId?.takeIf { it.isNotBlank() }?.let { sheetId ->
+
+                    val lastSyncLabel = formatLastSyncTime(
+                        lastBackupSuccessAtMs = uiState.lastBackupSuccessAtMs,
+                        lastExportIso = uiState.settings.lastExportIso,
+                    )
+                    if (lastSyncLabel != null) {
                         Text(
-                            text = "Linked Sheet ID: $sheetId",
+                            text = "Last synced: $lastSyncLabel",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
                         )
+                    }
+
+                    uiState.lastBackupError?.takeIf { it.isNotBlank() }?.let { syncAlert ->
+                        Surface(
+                            color = MaterialTheme.colorScheme.errorContainer,
+                            contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                            shape = MaterialTheme.shapes.small,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Warning,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = syncAlert,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                        }
+                    }
+
+                    Button(
+                        onClick = onSyncNow,
+                        enabled = !uiState.isBusy,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Sync,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Sync Now (2-Way)")
                     }
 
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier.fillMaxWidth(),
                     ) {
-                        Button(
+                        OutlinedButton(
                             onClick = onPushCloudBackup,
                             enabled = !uiState.isBusy,
                             modifier = Modifier.weight(1f),
@@ -569,7 +731,7 @@ private fun CloudSyncCard(
                                 modifier = Modifier.size(16.dp),
                             )
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("Push Backup")
+                            Text("Push")
                         }
                         OutlinedButton(
                             onClick = onPullCloudPreview,
@@ -582,15 +744,77 @@ private fun CloudSyncCard(
 
                     HorizontalDivider()
 
+                    val linkedSheetId = uiState.settings.linkedSpreadsheetId?.takeIf { it.isNotBlank() }
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text(
+                            text = if (linkedSheetId != null) {
+                                "Linked Sheet ID: $linkedSheetId"
+                            } else {
+                                "Linked Sheet: Auto-discovered on first sync"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            OutlinedButton(
+                                onClick = { showLinkSheetDialog = true },
+                                enabled = !uiState.isBusy,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Link,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Link Sheet")
+                            }
+                            if (linkedSheetId != null) {
+                                TextButton(
+                                    onClick = onUnlinkSpreadsheet,
+                                    enabled = !uiState.isBusy,
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.LinkOff,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("Unlink")
+                                }
+                            }
+                        }
+                    }
+
+                    HorizontalDivider()
+
                     Text(
-                        text = "Scheduled Cloud Backup",
+                        text = "Scheduled Auto-Backup",
                         style = MaterialTheme.typography.labelLarge,
+                    )
+                    Text(
+                        text = "Smart: hourly while actively in use, daily while inactive.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    val cadenceOrder = listOf(
+                        BackupCadence.SMART,
+                        BackupCadence.DAILY,
+                        BackupCadence.WEEKLY,
+                        BackupCadence.OFF,
                     )
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        BackupCadence.entries.forEach { cadence ->
+                        cadenceOrder.forEach { cadence ->
                             FilterChip(
                                 selected = uiState.settings.scheduledBackupCadence == cadence,
                                 onClick = { onUpdateCadence(cadence) },
@@ -598,9 +822,10 @@ private fun CloudSyncCard(
                                 label = {
                                     Text(
                                         when (cadence) {
-                                            BackupCadence.OFF -> "Off"
+                                            BackupCadence.SMART -> "Smart"
                                             BackupCadence.DAILY -> "Daily"
                                             BackupCadence.WEEKLY -> "Weekly"
+                                            BackupCadence.OFF -> "Off"
                                         },
                                     )
                                 },
@@ -618,6 +843,149 @@ private fun CloudSyncCard(
             }
         }
     }
+
+    if (showLinkSheetDialog) {
+        LinkSpreadsheetDialog(
+            initialValue = uiState.settings.linkedSpreadsheetId.orEmpty(),
+            onConfirm = { input ->
+                showLinkSheetDialog = false
+                onLinkSpreadsheet(input)
+            },
+            onDismiss = { showLinkSheetDialog = false },
+        )
+    }
+}
+
+@Composable
+private fun OAuthSetupSection(
+    currentClientId: String,
+    hasStoredClientSecret: Boolean,
+    enabled: Boolean,
+    onSave: (String, String?) -> Unit,
+) {
+    var clientIdInput by remember(currentClientId) { mutableStateOf(currentClientId) }
+    var clientSecretInput by remember { mutableStateOf("") }
+
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        shape = MaterialTheme.shapes.medium,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                text = "Google OAuth Setup",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Text(
+                text = "Create a Desktop app OAuth 2.0 Client ID in Google Cloud Console with the Google Sheets & Drive APIs enabled.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            OutlinedTextField(
+                value = clientIdInput,
+                onValueChange = { clientIdInput = it },
+                label = { Text("OAuth Client ID") },
+                placeholder = { Text("xxxx.apps.googleusercontent.com") },
+                singleLine = true,
+                enabled = enabled,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            OutlinedTextField(
+                value = clientSecretInput,
+                onValueChange = { clientSecretInput = it },
+                label = { Text("Client Secret (Optional)") },
+                placeholder = {
+                    Text(
+                        if (hasStoredClientSecret) {
+                            "Saved (re-enter to keep/replace, blank clears)"
+                        } else {
+                            "Optional for Desktop OAuth clients"
+                        },
+                    )
+                },
+                visualTransformation = PasswordVisualTransformation(),
+                singleLine = true,
+                enabled = enabled,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Button(
+                onClick = {
+                    onSave(
+                        clientIdInput.trim(),
+                        clientSecretInput.trim().takeIf { it.isNotEmpty() },
+                    )
+                    clientSecretInput = ""
+                },
+                enabled = enabled,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text("Save OAuth Config")
+            }
+        }
+    }
+}
+
+@Composable
+private fun LinkSpreadsheetDialog(
+    initialValue: String,
+    onConfirm: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var input by remember(initialValue) { mutableStateOf(initialValue) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Link Google Sheet") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "Paste a Google Sheet ID or full docs.google.com/spreadsheets/d/... URL.",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                OutlinedTextField(
+                    value = input,
+                    onValueChange = { input = it },
+                    label = { Text("Sheet ID or URL") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onConfirm(input) },
+                enabled = input.isNotBlank(),
+            ) {
+                Text("Link")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel")
+            }
+        },
+    )
+}
+
+private fun formatLastSyncTime(
+    lastBackupSuccessAtMs: Long,
+    lastExportIso: String?,
+): String? {
+    if (lastBackupSuccessAtMs > 0L) {
+        return runCatching {
+            val formatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm", Locale.getDefault())
+            Instant.ofEpochMilli(lastBackupSuccessAtMs)
+                .atZone(ZoneId.systemDefault())
+                .format(formatter)
+        }.getOrNull()
+    }
+    return lastExportIso?.takeIf { it.isNotBlank() }
 }
 
 @OptIn(ExperimentalLayoutApi::class)

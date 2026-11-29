@@ -42,6 +42,7 @@ enum class WeekStart {
 @Serializable
 enum class BackupCadence {
     OFF,
+    SMART,
     DAILY,
     WEEKLY,
 }

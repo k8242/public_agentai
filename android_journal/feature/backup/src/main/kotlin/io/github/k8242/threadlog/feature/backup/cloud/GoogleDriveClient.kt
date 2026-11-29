@@ -30,37 +30,78 @@ class GoogleDriveClient(
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) {
 
+    suspend fun isFileActive(
+        accessToken: String,
+        fileId: String,
+    ): Result<Boolean> = withContext(ioDispatcher) {
+        runCatching {
+            if (fileId.isBlank()) return@runCatching false
+
+            val verifyUrl = normalizedBaseUrl().newBuilder()
+                .addPathSegments("drive/v3/files")
+                .addPathSegment(fileId)
+                .addQueryParameter("fields", "id,trashed")
+                .build()
+
+            val verifyRequest = Request.Builder()
+                .url(verifyUrl)
+                .header("Authorization", "Bearer $accessToken")
+                .get()
+                .build()
+
+            okHttpClient.newCall(verifyRequest).execute().use { response ->
+                val body = response.body?.string().orEmpty()
+                if (response.code == 401) {
+                    throw GoogleApiUnauthorizedException(
+                        "Google Drive API unauthorized (401): ${body.take(300)}",
+                    )
+                }
+                if (response.code == 404) {
+                    return@use false
+                }
+                if (!response.isSuccessful) {
+                    throw IOException("Google Drive file check failed ${response.code}: ${body.take(300)}")
+                }
+                val dto = json.decodeFromString<DriveFileInfoResponse>(body)
+                dto.id.isNotBlank() && !dto.trashed
+            }
+        }
+    }
+
+    suspend fun findExistingSpreadsheet(
+        accessToken: String,
+        title: String = GoogleSheetsClient.DEFAULT_SPREADSHEET_TITLE,
+    ): Result<String?> = findLatestFileByNameAndMimeType(
+        accessToken = accessToken,
+        name = title,
+        mimeType = SPREADSHEET_MIME_TYPE,
+    )
+
+    suspend fun findExistingMediaFolder(
+        accessToken: String,
+        folderName: String = MEDIA_FOLDER_NAME,
+    ): Result<String?> = findLatestFileByNameAndMimeType(
+        accessToken = accessToken,
+        name = folderName,
+        mimeType = FOLDER_MIME_TYPE,
+    )
+
     suspend fun ensureMediaFolder(
         accessToken: String,
         existingFolderId: String?,
     ): Result<String> = withContext(ioDispatcher) {
         runCatching {
             if (!existingFolderId.isNullOrBlank()) {
-                val verifyUrl = normalizedBaseUrl().newBuilder()
-                    .addPathSegments("drive/v3/files")
-                    .addPathSegment(existingFolderId)
-                    .addQueryParameter("fields", "id,trashed")
-                    .build()
-
-                val verifyRequest = Request.Builder()
-                    .url(verifyUrl)
-                    .header("Authorization", "Bearer $accessToken")
-                    .get()
-                    .build()
-
-                val verified = runCatching {
-                    okHttpClient.newCall(verifyRequest).execute().use { response ->
-                        if (!response.isSuccessful) return@use null
-                        val dto = json.decodeFromString<DriveFileInfoResponse>(
-                            response.body?.string().orEmpty(),
-                        )
-                        if (dto.id.isNotBlank() && !dto.trashed) dto.id else null
-                    }
-                }.getOrNull()
-
-                if (verified != null) {
-                    return@runCatching verified
+                val active = isFileActive(accessToken, existingFolderId).getOrThrow()
+                if (active) {
+                    return@runCatching existingFolderId
                 }
+            }
+
+            // Discover any previously created ThreadLog_Media folder before creating a duplicate.
+            val discoveredId = findExistingMediaFolder(accessToken, MEDIA_FOLDER_NAME).getOrThrow()
+            if (!discoveredId.isNullOrBlank()) {
+                return@runCatching discoveredId
             }
 
             // Create a fresh ThreadLog_Media folder under drive.file scope.
@@ -81,6 +122,11 @@ class GoogleDriveClient(
 
             okHttpClient.newCall(createRequest).execute().use { response ->
                 val body = response.body?.string().orEmpty()
+                if (response.code == 401) {
+                    throw GoogleApiUnauthorizedException(
+                        "Google Drive create folder unauthorized (401): ${body.take(300)}",
+                    )
+                }
                 if (!response.isSuccessful) {
                     throw IOException("Google Drive create folder failed ${response.code}: ${body.take(300)}")
                 }
@@ -132,6 +178,11 @@ class GoogleDriveClient(
 
             okHttpClient.newCall(request).execute().use { response ->
                 val body = response.body?.string().orEmpty()
+                if (response.code == 401) {
+                    throw GoogleApiUnauthorizedException(
+                        "Google Drive upload unauthorized (401): ${body.take(300)}",
+                    )
+                }
                 if (!response.isSuccessful) {
                     throw IOException("Google Drive upload failed ${response.code}: ${body.take(300)}")
                 }
@@ -162,6 +213,12 @@ class GoogleDriveClient(
                 .build()
 
             okHttpClient.newCall(request).execute().use { response ->
+                if (response.code == 401) {
+                    val errorBody = response.body?.string().orEmpty().take(300)
+                    throw GoogleApiUnauthorizedException(
+                        "Google Drive download unauthorized (401): $errorBody",
+                    )
+                }
                 if (!response.isSuccessful) {
                     val errorBody = response.body?.string().orEmpty().take(300)
                     throw IOException("Google Drive download failed ${response.code}: $errorBody")
@@ -198,6 +255,47 @@ class GoogleDriveClient(
         }
     }
 
+    private suspend fun findLatestFileByNameAndMimeType(
+        accessToken: String,
+        name: String,
+        mimeType: String,
+    ): Result<String?> = withContext(ioDispatcher) {
+        runCatching {
+            val escapedName = escapeDriveQueryLiteral(name)
+            val query = "name = '$escapedName' and mimeType = '$mimeType' and trashed = false"
+            val listUrl = normalizedBaseUrl().newBuilder()
+                .addPathSegments("drive/v3/files")
+                .addQueryParameter("q", query)
+                .addQueryParameter("orderBy", "modifiedTime desc")
+                .addQueryParameter("pageSize", "1")
+                .addQueryParameter("fields", "files(id,name)")
+                .build()
+
+            val request = Request.Builder()
+                .url(listUrl)
+                .header("Authorization", "Bearer $accessToken")
+                .get()
+                .build()
+
+            okHttpClient.newCall(request).execute().use { response ->
+                val body = response.body?.string().orEmpty()
+                if (response.code == 401) {
+                    throw GoogleApiUnauthorizedException(
+                        "Google Drive search unauthorized (401): ${body.take(300)}",
+                    )
+                }
+                if (!response.isSuccessful) {
+                    throw IOException("Google Drive search failed ${response.code}: ${body.take(300)}")
+                }
+                val dto = json.decodeFromString<DriveFileListResponse>(body)
+                dto.files.firstOrNull()?.id?.takeIf { it.isNotBlank() }
+            }
+        }
+    }
+
+    private fun escapeDriveQueryLiteral(value: String): String =
+        value.replace("\\", "\\\\").replace("'", "\\'")
+
     private fun normalizedBaseUrl() = baseUrl.trimEnd('/').toHttpUrl()
 
     @Serializable
@@ -215,7 +313,13 @@ class GoogleDriveClient(
     @Serializable
     private data class DriveFileInfoResponse(
         val id: String = "",
+        val name: String = "",
         val trashed: Boolean = false,
+    )
+
+    @Serializable
+    private data class DriveFileListResponse(
+        val files: List<DriveFileInfoResponse> = emptyList(),
     )
 
     companion object {
@@ -224,6 +328,7 @@ class GoogleDriveClient(
         const val MAX_MEDIA_BYTES: Long = MediaCompressor.MAX_ATTACHMENT_BYTES // 655_360L (640 KiB)
 
         private const val FOLDER_MIME_TYPE = "application/vnd.google-apps.folder"
+        private const val SPREADSHEET_MIME_TYPE = "application/vnd.google-apps.spreadsheet"
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
         private val MULTIPART_RELATED = "multipart/related".toMediaType()
     }

@@ -7,6 +7,7 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import io.github.k8242.threadlog.core.model.AppColorScheme
 import io.github.k8242.threadlog.core.model.BackupCadence
@@ -87,6 +88,17 @@ class DataStoreSettingsRepository @Inject constructor(
         }
     }
 
+    override suspend fun setGoogleOAuthClientId(clientId: String?) {
+        val normalized = clientId?.trim()?.takeIf { it.isNotEmpty() }
+        dataStore.edit { prefs ->
+            if (normalized == null) {
+                prefs.remove(KEY_GOOGLE_OAUTH_CLIENT_ID)
+            } else {
+                prefs[KEY_GOOGLE_OAUTH_CLIENT_ID] = normalized
+            }
+        }
+    }
+
     override suspend fun updateSyncLinks(
         spreadsheetId: String?,
         mediaFolderId: String?,
@@ -113,6 +125,74 @@ class DataStoreSettingsRepository @Inject constructor(
         }
     }
 
+    override suspend fun updateSyncState(
+        spreadsheetId: String?,
+        mediaFolderId: String?,
+        lastExportIso: String?,
+        lastRemoteChecksum: String?,
+        lastBackupSuccessAtMs: Long,
+        lastBackupError: String?,
+    ) {
+        val normalizedError = lastBackupError?.trim()?.takeIf { it.isNotEmpty() }
+        dataStore.edit { prefs ->
+            if (spreadsheetId == null) {
+                prefs.remove(KEY_LINKED_SPREADSHEET_ID)
+            } else {
+                prefs[KEY_LINKED_SPREADSHEET_ID] = spreadsheetId
+            }
+
+            if (mediaFolderId == null) {
+                prefs.remove(KEY_LINKED_MEDIA_FOLDER_ID)
+            } else {
+                prefs[KEY_LINKED_MEDIA_FOLDER_ID] = mediaFolderId
+            }
+
+            if (lastExportIso == null) {
+                prefs.remove(KEY_LAST_EXPORT_ISO)
+            } else {
+                prefs[KEY_LAST_EXPORT_ISO] = lastExportIso
+            }
+
+            if (lastRemoteChecksum == null) {
+                prefs.remove(KEY_LAST_REMOTE_CHECKSUM)
+            } else {
+                prefs[KEY_LAST_REMOTE_CHECKSUM] = lastRemoteChecksum
+            }
+
+            if (lastBackupSuccessAtMs <= 0L) {
+                prefs.remove(KEY_LAST_BACKUP_SUCCESS_AT_MS)
+            } else {
+                prefs[KEY_LAST_BACKUP_SUCCESS_AT_MS] = lastBackupSuccessAtMs
+            }
+
+            if (normalizedError == null) {
+                prefs.remove(KEY_LAST_BACKUP_ERROR)
+            } else {
+                prefs[KEY_LAST_BACKUP_ERROR] = normalizedError
+            }
+        }
+    }
+
+    override suspend fun setLastBackupError(error: String?) {
+        val normalized = error?.trim()?.takeIf { it.isNotEmpty() }
+        dataStore.edit { prefs ->
+            if (normalized == null) {
+                prefs.remove(KEY_LAST_BACKUP_ERROR)
+            } else {
+                prefs[KEY_LAST_BACKUP_ERROR] = normalized
+            }
+        }
+    }
+
+    override suspend fun recordUserActivity(atMs: Long) {
+        dataStore.edit { prefs ->
+            val current = prefs[KEY_LAST_USER_ACTIVITY_AT_MS] ?: 0L
+            if (atMs > current) {
+                prefs[KEY_LAST_USER_ACTIVITY_AT_MS] = atMs
+            }
+        }
+    }
+
     private suspend fun ensureDeviceId() {
         val current = dataStore.data.first()[KEY_DEVICE_ID]
         if (!current.isNullOrBlank()) return
@@ -129,7 +209,7 @@ class DataStoreSettingsRepository @Inject constructor(
             ?: WeekStart.MONDAY
         val cadence = this[KEY_SCHEDULED_BACKUP_CADENCE]
             ?.let { raw -> runCatching { BackupCadence.valueOf(raw) }.getOrNull() }
-            ?: BackupCadence.OFF
+            ?: BackupCadence.SMART
         val colorScheme = this[KEY_COLOR_SCHEME]
             ?.let { raw -> runCatching { AppColorScheme.valueOf(raw) }.getOrNull() }
             ?: AppColorScheme.TEAL
@@ -153,6 +233,11 @@ class DataStoreSettingsRepository @Inject constructor(
             colorScheme = colorScheme,
             themeMode = themeMode,
             tagSortOrder = tagSortOrder,
+            googleOAuthClientId = this[KEY_GOOGLE_OAUTH_CLIENT_ID],
+            lastRemoteChecksum = this[KEY_LAST_REMOTE_CHECKSUM],
+            lastBackupSuccessAtMs = this[KEY_LAST_BACKUP_SUCCESS_AT_MS] ?: 0L,
+            lastUserActivityAtMs = this[KEY_LAST_USER_ACTIVITY_AT_MS] ?: 0L,
+            lastBackupError = this[KEY_LAST_BACKUP_ERROR],
         )
     }
 
@@ -171,5 +256,10 @@ class DataStoreSettingsRepository @Inject constructor(
         private val KEY_COLOR_SCHEME = stringPreferencesKey("color_scheme")
         private val KEY_THEME_MODE = stringPreferencesKey("theme_mode")
         private val KEY_TAG_SORT_ORDER = stringPreferencesKey("tag_sort_order")
+        private val KEY_GOOGLE_OAUTH_CLIENT_ID = stringPreferencesKey("google_oauth_client_id")
+        private val KEY_LAST_REMOTE_CHECKSUM = stringPreferencesKey("last_remote_checksum")
+        private val KEY_LAST_BACKUP_SUCCESS_AT_MS = longPreferencesKey("last_backup_success_at_ms")
+        private val KEY_LAST_USER_ACTIVITY_AT_MS = longPreferencesKey("last_user_activity_at_ms")
+        private val KEY_LAST_BACKUP_ERROR = stringPreferencesKey("last_backup_error")
     }
 }

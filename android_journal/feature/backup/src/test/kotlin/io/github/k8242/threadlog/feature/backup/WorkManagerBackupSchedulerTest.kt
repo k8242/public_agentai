@@ -25,6 +25,7 @@ import org.robolectric.annotation.Config
 class WorkManagerBackupSchedulerTest {
 
     private lateinit var workManager: WorkManager
+    private lateinit var appActivityState: AppActivityState
     private lateinit var scheduler: WorkManagerBackupScheduler
 
     @Before
@@ -36,7 +37,24 @@ class WorkManagerBackupSchedulerTest {
             .build()
         WorkManagerTestInitHelper.initializeTestWorkManager(context, config)
         workManager = WorkManager.getInstance(context)
-        scheduler = WorkManagerBackupScheduler(workManager)
+        appActivityState = AppActivityState()
+        scheduler = WorkManagerBackupScheduler(workManager, appActivityState)
+    }
+
+    @Test
+    fun updateSchedule_smart_enqueuesConnected1HourPeriodicWork() {
+        scheduler.updateSchedule(BackupCadence.SMART)
+
+        val infos = workManager
+            .getWorkInfosForUniqueWork(WorkManagerBackupScheduler.UNIQUE_WORK_NAME)
+            .get()
+
+        assertThat(infos).hasSize(1)
+        val info = infos.single()
+        assertThat(info.state).isEqualTo(WorkInfo.State.ENQUEUED)
+        assertThat(info.constraints.requiredNetworkType).isEqualTo(NetworkType.CONNECTED)
+        assertThat(info.periodicityInfo?.repeatIntervalMillis)
+            .isEqualTo(TimeUnit.HOURS.toMillis(WorkManagerBackupScheduler.HOURLY_INTERVAL_HOURS))
     }
 
     @Test
@@ -83,5 +101,22 @@ class WorkManagerBackupSchedulerTest {
 
         assertThat(infos).hasSize(1)
         assertThat(infos.single().state).isEqualTo(WorkInfo.State.CANCELLED)
+    }
+
+    @Test
+    fun onAppForegrounded_andEnqueueImmediateSync_updatesStateAndEnqueuesUniqueCatchupWork() {
+        assertThat(appActivityState.isInForeground).isFalse()
+        scheduler.onAppForegrounded(true)
+        assertThat(appActivityState.isInForeground).isTrue()
+        scheduler.onAppForegrounded(false)
+        assertThat(appActivityState.isInForeground).isFalse()
+
+        scheduler.enqueueImmediateSync()
+        val infos = workManager
+            .getWorkInfosForUniqueWork(WorkManagerBackupScheduler.UNIQUE_CATCHUP_WORK_NAME)
+            .get()
+        assertThat(infos).hasSize(1)
+        assertThat(infos.single().state).isEqualTo(WorkInfo.State.ENQUEUED)
+        assertThat(infos.single().constraints.requiredNetworkType).isEqualTo(NetworkType.CONNECTED)
     }
 }

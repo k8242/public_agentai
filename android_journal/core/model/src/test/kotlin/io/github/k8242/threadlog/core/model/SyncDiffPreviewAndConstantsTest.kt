@@ -118,11 +118,16 @@ class SyncDiffPreviewAndConstantsTest {
         assertThat(settings.weekStart).isEqualTo(WeekStart.MONDAY)
         assertThat(settings.offlineOnlyLinks).isFalse()
         assertThat(settings.showHiddenAutoTagsInChat).isFalse()
-        assertThat(settings.scheduledBackupCadence).isEqualTo(BackupCadence.OFF)
+        assertThat(settings.scheduledBackupCadence).isEqualTo(BackupCadence.SMART)
         assertThat(settings.linkedSpreadsheetId).isNull()
         assertThat(settings.linkedMediaFolderId).isNull()
         assertThat(settings.lastExportIso).isNull()
         assertThat(settings.deviceId).isEmpty()
+        assertThat(settings.googleOAuthClientId).isNull()
+        assertThat(settings.lastRemoteChecksum).isNull()
+        assertThat(settings.lastBackupSuccessAtMs).isEqualTo(0L)
+        assertThat(settings.lastUserActivityAtMs).isEqualTo(0L)
+        assertThat(settings.lastBackupError).isNull()
 
         val meta = SyncMetaRecord(
             lastExportIso = "2026-11-19T00:00:00Z",
@@ -131,6 +136,19 @@ class SyncDiffPreviewAndConstantsTest {
             checksum = "0",
         )
         assertThat(meta.schemaVersion).isEqualTo(1)
+
+        val syncedOutcome: CloudSyncOutcome = CloudSyncOutcome.Synced(
+            meta = meta,
+            mergedRemoteCount = 2,
+            pushed = true,
+        )
+        val conflictOutcome: CloudSyncOutcome = CloudSyncOutcome.ConflictsDetected(
+            diffPreview = basePreview(conflicts = listOf(sampleDiffItem(DiffChangeType.CONFLICT))),
+        )
+        val upToDateOutcome: CloudSyncOutcome = CloudSyncOutcome.UpToDate(lastExportIso = meta.lastExportIso)
+        assertThat((syncedOutcome as CloudSyncOutcome.Synced).pushed).isTrue()
+        assertThat((conflictOutcome as CloudSyncOutcome.ConflictsDetected).diffPreview.hasConflicts).isTrue()
+        assertThat((upToDateOutcome as CloudSyncOutcome.UpToDate).lastExportIso).isEqualTo("2026-11-19T00:00:00Z")
 
         val bookmark = Bookmark(
             id = "b1",

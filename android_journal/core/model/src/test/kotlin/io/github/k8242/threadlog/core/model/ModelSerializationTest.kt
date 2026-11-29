@@ -321,6 +321,7 @@ class ModelSerializationTest {
         }
 
         val defaultSettings = UserSettings()
+        assertThat(defaultSettings.scheduledBackupCadence).isEqualTo(BackupCadence.SMART)
         val customSettings = UserSettings(
             weekStart = WeekStart.SUNDAY,
             offlineOnlyLinks = true,
@@ -331,11 +332,28 @@ class ModelSerializationTest {
             lastExportIso = "2026-11-19T08:00:00Z",
             deviceId = "dev-xyz",
             tagSortOrder = TagSortOrder.MOST_USED,
+            googleOAuthClientId = "123456.apps.googleusercontent.com",
+            lastRemoteChecksum = "remote-sha256",
+            lastBackupSuccessAtMs = 1_763_654_400_000L,
+            lastUserActivityAtMs = 1_763_654_500_000L,
+            lastBackupError = "Transient network error",
         )
         assertThat(defaultJson.decodeFromString<UserSettings>(defaultJson.encodeToString(defaultSettings)))
             .isEqualTo(defaultSettings)
         assertThat(defaultJson.decodeFromString<UserSettings>(defaultJson.encodeToString(customSettings)))
             .isEqualTo(customSettings)
+
+        // Legacy sparse JSON omitting new Stage 2 fields still decodes cleanly with defaults.
+        val legacySettingsJson = """{"weekStart":"SUNDAY","deviceId":"legacy-dev"}"""
+        val decodedLegacy = defaultJson.decodeFromString<UserSettings>(legacySettingsJson)
+        assertThat(decodedLegacy.weekStart).isEqualTo(WeekStart.SUNDAY)
+        assertThat(decodedLegacy.deviceId).isEqualTo("legacy-dev")
+        assertThat(decodedLegacy.scheduledBackupCadence).isEqualTo(BackupCadence.SMART)
+        assertThat(decodedLegacy.googleOAuthClientId).isNull()
+        assertThat(decodedLegacy.lastRemoteChecksum).isNull()
+        assertThat(decodedLegacy.lastBackupSuccessAtMs).isEqualTo(0L)
+        assertThat(decodedLegacy.lastUserActivityAtMs).isEqualTo(0L)
+        assertThat(decodedLegacy.lastBackupError).isNull()
     }
 
     @Test

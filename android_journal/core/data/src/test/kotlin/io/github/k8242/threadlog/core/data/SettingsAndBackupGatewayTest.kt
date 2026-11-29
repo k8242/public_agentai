@@ -63,8 +63,13 @@ class SettingsAndBackupGatewayTest {
         assertThat(initial.weekStart).isEqualTo(WeekStart.MONDAY)
         assertThat(initial.offlineOnlyLinks).isFalse()
         assertThat(initial.showHiddenAutoTagsInChat).isFalse()
-        assertThat(initial.scheduledBackupCadence).isEqualTo(BackupCadence.OFF)
+        assertThat(initial.scheduledBackupCadence).isEqualTo(BackupCadence.SMART)
         assertThat(initial.tagSortOrder).isEqualTo(io.github.k8242.threadlog.core.model.TagSortOrder.RECENT)
+        assertThat(initial.googleOAuthClientId).isNull()
+        assertThat(initial.lastRemoteChecksum).isNull()
+        assertThat(initial.lastBackupSuccessAtMs).isEqualTo(0L)
+        assertThat(initial.lastUserActivityAtMs).isEqualTo(0L)
+        assertThat(initial.lastBackupError).isNull()
 
         repo1.settings.test {
             val first = awaitItem()
@@ -97,6 +102,21 @@ class SettingsAndBackupGatewayTest {
             assertThat(awaitItem().tagSortOrder)
                 .isEqualTo(io.github.k8242.threadlog.core.model.TagSortOrder.MOST_USED)
 
+            repo1.setGoogleOAuthClientId("  client-123.apps.googleusercontent.com  ")
+            assertThat(awaitItem().googleOAuthClientId)
+                .isEqualTo("client-123.apps.googleusercontent.com")
+
+            repo1.setLastBackupError("  HTTP 429 rate limited  ")
+            assertThat(awaitItem().lastBackupError).isEqualTo("HTTP 429 rate limited")
+
+            repo1.recordUserActivity(1_763_654_100_000L)
+            assertThat(awaitItem().lastUserActivityAtMs).isEqualTo(1_763_654_100_000L)
+
+            // Older timestamps must not regress lastUserActivityAtMs.
+            repo1.recordUserActivity(1_763_654_050_000L)
+            repo1.recordUserActivity(1_763_654_200_000L)
+            assertThat(awaitItem().lastUserActivityAtMs).isEqualTo(1_763_654_200_000L)
+
             repo1.updateSyncLinks(
                 spreadsheetId = "sheet-123",
                 mediaFolderId = "folder-456",
@@ -107,6 +127,22 @@ class SettingsAndBackupGatewayTest {
             assertThat(synced.linkedMediaFolderId).isEqualTo("folder-456")
             assertThat(synced.lastExportIso).isEqualTo("2026-11-20T12:00:00Z")
 
+            repo1.updateSyncState(
+                spreadsheetId = "sheet-789",
+                mediaFolderId = "folder-999",
+                lastExportIso = "2026-11-20T13:00:00Z",
+                lastRemoteChecksum = "checksum-abc",
+                lastBackupSuccessAtMs = 1_763_654_400_000L,
+                lastBackupError = null,
+            )
+            val updatedState = awaitItem()
+            assertThat(updatedState.linkedSpreadsheetId).isEqualTo("sheet-789")
+            assertThat(updatedState.linkedMediaFolderId).isEqualTo("folder-999")
+            assertThat(updatedState.lastExportIso).isEqualTo("2026-11-20T13:00:00Z")
+            assertThat(updatedState.lastRemoteChecksum).isEqualTo("checksum-abc")
+            assertThat(updatedState.lastBackupSuccessAtMs).isEqualTo(1_763_654_400_000L)
+            assertThat(updatedState.lastBackupError).isNull()
+
             cancelAndIgnoreRemainingEvents()
         }
 
@@ -114,7 +150,12 @@ class SettingsAndBackupGatewayTest {
         val secondRead = repo1.getSettings()
         assertThat(secondRead.deviceId).isEqualTo(initial.deviceId)
         assertThat(secondRead.showHiddenPlaceholderMessages).isTrue()
-        assertThat(secondRead.linkedSpreadsheetId).isEqualTo("sheet-123")
+        assertThat(secondRead.linkedSpreadsheetId).isEqualTo("sheet-789")
+        assertThat(secondRead.googleOAuthClientId).isEqualTo("client-123.apps.googleusercontent.com")
+        assertThat(secondRead.lastRemoteChecksum).isEqualTo("checksum-abc")
+        assertThat(secondRead.lastBackupSuccessAtMs).isEqualTo(1_763_654_400_000L)
+        assertThat(secondRead.lastUserActivityAtMs).isEqualTo(1_763_654_200_000L)
+        assertThat(secondRead.lastBackupError).isNull()
         assertThat(secondRead.colorScheme)
             .isEqualTo(io.github.k8242.threadlog.core.model.AppColorScheme.WHATSAPP)
         assertThat(secondRead.themeMode)
@@ -122,12 +163,27 @@ class SettingsAndBackupGatewayTest {
         assertThat(secondRead.tagSortOrder)
             .isEqualTo(io.github.k8242.threadlog.core.model.TagSortOrder.MOST_USED)
 
-        // Clearing nullable sync links persists nulls properly.
-        repo1.updateSyncLinks(spreadsheetId = null, mediaFolderId = null, lastExportIso = null)
+        // Clearing nullable sync links, clientId, and error persists nulls properly.
+        repo1.setGoogleOAuthClientId("   ")
+        repo1.setLastBackupError("temporary failure")
+        assertThat(repo1.getSettings().lastBackupError).isEqualTo("temporary failure")
+        repo1.setLastBackupError(" ")
+        repo1.updateSyncState(
+            spreadsheetId = null,
+            mediaFolderId = null,
+            lastExportIso = null,
+            lastRemoteChecksum = null,
+            lastBackupSuccessAtMs = 0L,
+            lastBackupError = null,
+        )
         val cleared = repo1.getSettings()
+        assertThat(cleared.googleOAuthClientId).isNull()
         assertThat(cleared.linkedSpreadsheetId).isNull()
         assertThat(cleared.linkedMediaFolderId).isNull()
         assertThat(cleared.lastExportIso).isNull()
+        assertThat(cleared.lastRemoteChecksum).isNull()
+        assertThat(cleared.lastBackupSuccessAtMs).isEqualTo(0L)
+        assertThat(cleared.lastBackupError).isNull()
 
         scope1.cancel()
     }
@@ -500,5 +556,95 @@ class SettingsAndBackupGatewayTest {
         assertThat(tagsByPath.getValue("projects/alpha").colorToken).isEqualTo("teal")
         assertThat(tagsByPath.getValue("people/lex").colorToken).isEqualTo("indigo")
     }
+
+    @Test
+    fun backupGateway_applyMergeRestore_neverSavesLocalMediaPathAsDriveFileId() = runTest {
+        val remoteRow = SheetEntryRow(
+            entryId = "entry-media-local-vs-drive",
+            createdAtIso = "2026-11-20T15:00:00Z",
+            zoneId = "UTC",
+            bodyRaw = "Entry with both local ZIP media token and Drive media token",
+            visibleTags = emptyList(),
+            hiddenAutoTags = emptyList(),
+            rejectedTags = emptyList(),
+            bookmarksPipe = "",
+            mediaDriveIds = listOf(
+                "media/local-uuid.webp:sha-local-1:image/webp",
+                "nested/path/photo.jpg:sha-local-2:image/jpeg",
+                "drive-file-id-42:sha-drive-3:image/webp",
+            ),
+            deleted = false,
+        )
+
+        val remoteWorkbook = BackupWorkbook(
+            entries = listOf(remoteRow),
+            tags = emptyList(),
+            meta = SyncMetaRecord(
+                lastExportIso = "2026-11-20T16:00:00Z",
+                deviceId = "remote-device",
+                entryCount = 1,
+                checksum = "checksum-media-tokens",
+            ),
+        )
+
+        val diff = SyncDiffPreview(
+            sourceFormat = BackupFormat.ZIP_JSON_MEDIA,
+            newItems = listOf(
+                EntryDiffItem(
+                    diffKey = remoteRow.entryId,
+                    changeType = DiffChangeType.NEW_FROM_REMOTE,
+                    localEntry = null,
+                    remoteRow = remoteRow,
+                ),
+            ),
+            editedItems = emptyList(),
+            deletedItems = emptyList(),
+            conflicts = emptyList(),
+            tagChangesCount = 0,
+            missingMediaIds = emptyList(),
+            remoteWorkbook = remoteWorkbook,
+        )
+
+        val downloadedMedia = mapOf(
+            "sha-local-1" to PendingAttachment(
+                localFilename = "media/local-uuid.webp",
+                mimeType = "image/webp",
+                byteSize = 12_000L,
+                width = 400,
+                height = 300,
+                sha256 = "sha-local-1",
+            ),
+            "sha-local-2" to PendingAttachment(
+                localFilename = "media/local-uuid-2.jpg",
+                mimeType = "image/jpeg",
+                byteSize = 14_000L,
+                width = 400,
+                height = 300,
+                sha256 = "sha-local-2",
+            ),
+            "drive-file-id-42" to PendingAttachment(
+                localFilename = "media/from-drive.webp",
+                mimeType = "image/webp",
+                byteSize = 18_000L,
+                width = 640,
+                height = 480,
+                sha256 = "sha-drive-3",
+            ),
+        )
+
+        graph.backupDataGateway.applyMergeRestore(
+            diff = diff,
+            resolutions = emptyMap(),
+            downloadedMedia = downloadedMedia,
+        )
+
+        val restored = graph.entryRepository.getEntry("entry-media-local-vs-drive")!!
+        val attachmentsBySha = restored.attachments.associateBy { it.sha256 }
+        assertThat(attachmentsBySha).hasSize(3)
+        assertThat(attachmentsBySha.getValue("sha-local-1").driveFileId).isNull()
+        assertThat(attachmentsBySha.getValue("sha-local-2").driveFileId).isNull()
+        assertThat(attachmentsBySha.getValue("sha-drive-3").driveFileId).isEqualTo("drive-file-id-42")
+    }
 }
+
 

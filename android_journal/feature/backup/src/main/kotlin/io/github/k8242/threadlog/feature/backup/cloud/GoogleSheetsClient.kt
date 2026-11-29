@@ -169,6 +169,11 @@ class GoogleSheetsClient(
     private fun executeForBody(request: Request): String {
         okHttpClient.newCall(request).execute().use { response ->
             val responseText = response.body?.string().orEmpty()
+            if (response.code == 401) {
+                throw GoogleApiUnauthorizedException(
+                    "Google Sheets API unauthorized (401): ${responseText.take(300)}",
+                )
+            }
             if (!response.isSuccessful) {
                 throw IOException(
                     "Google Sheets API error ${response.code}: ${responseText.take(300)}",

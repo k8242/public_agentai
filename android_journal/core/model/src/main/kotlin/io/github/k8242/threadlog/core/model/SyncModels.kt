@@ -87,3 +87,19 @@ data class SyncDiffPreview(
     val isEmpty: Boolean get() =
         newItems.isEmpty() && editedItems.isEmpty() && deletedItems.isEmpty() && conflicts.isEmpty() && tagChangesCount == 0
 }
+
+sealed interface CloudSyncOutcome {
+    data class Synced(
+        val meta: SyncMetaRecord,
+        val mergedRemoteCount: Int,
+        val pushed: Boolean,
+    ) : CloudSyncOutcome
+
+    data class ConflictsDetected(
+        val diffPreview: SyncDiffPreview,
+    ) : CloudSyncOutcome
+
+    data class UpToDate(
+        val lastExportIso: String?,
+    ) : CloudSyncOutcome
+}

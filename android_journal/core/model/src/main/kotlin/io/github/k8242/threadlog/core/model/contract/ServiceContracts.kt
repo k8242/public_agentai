@@ -36,6 +36,8 @@ interface BookmarkTitleScheduler {
 
 interface BackupScheduler {
     fun updateSchedule(cadence: BackupCadence)
+    fun enqueueImmediateSync() {}
+    fun onAppForegrounded(isForeground: Boolean) {}
 }
 
 /** Gateway owned by :core:data for atomic backup export & transactional merge restore. */
@@ -61,4 +63,14 @@ interface GoogleAuthProvider {
     fun observeAuthState(): Flow<GoogleAuthState>
     suspend fun getAccessToken(): Result<String>
     suspend fun signOut()
+    suspend fun invalidateAccessToken() {}
+    suspend fun prepareWebSignInUrl(): Result<String> =
+        Result.failure(UnsupportedOperationException("Interactive web sign-in is not supported by this provider."))
+    suspend fun awaitPendingSignIn(): Result<String?> =
+        Result.failure(UnsupportedOperationException("Interactive web sign-in is not supported by this provider."))
+    fun cancelPendingSignIn() {}
+    suspend fun handleRedirectUri(uri: String): Result<String?> =
+        Result.failure(UnsupportedOperationException("Redirect handling is not supported by this provider."))
+    suspend fun updateOAuthCredentials(clientId: String, clientSecret: String? = null) {}
+    fun hasStoredClientSecret(): Boolean = false
 }

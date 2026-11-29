@@ -5,6 +5,7 @@ package io.github.k8242.threadlog.feature.backup
 
 import io.github.k8242.threadlog.core.model.BackupFormat
 import io.github.k8242.threadlog.core.model.BackupWorkbook
+import io.github.k8242.threadlog.core.model.CloudSyncOutcome
 import io.github.k8242.threadlog.core.model.ConflictResolution
 import io.github.k8242.threadlog.core.model.SyncDiffPreview
 import io.github.k8242.threadlog.core.model.SyncMetaRecord
@@ -14,6 +15,7 @@ import io.github.k8242.threadlog.core.model.contract.MediaStorage
 import io.github.k8242.threadlog.core.model.contract.PendingAttachment
 import io.github.k8242.threadlog.core.model.contract.SettingsRepository
 import io.github.k8242.threadlog.core.parser.UuidV7
+import io.github.k8242.threadlog.feature.backup.cloud.GoogleApiUnauthorizedException
 import io.github.k8242.threadlog.feature.backup.cloud.GoogleDriveClient
 import io.github.k8242.threadlog.feature.backup.cloud.GoogleSheetsClient
 import io.github.k8242.threadlog.feature.backup.codec.CsvBackupCodec
@@ -166,26 +168,292 @@ class BackupCoordinator @Inject constructor(
 
     // ---- Optional Cloud Sync (Google Sheets + Drive) ----
 
-    suspend fun pushToGoogleSheets(): Result<SyncMetaRecord> = runCatching {
-        val accessToken = googleAuthProvider.getAccessToken().getOrThrow()
+    suspend fun pushToGoogleSheets(
+        nowMs: Long = System.currentTimeMillis(),
+    ): Result<SyncMetaRecord> = runCatching {
         val settings = settingsRepository.getSettings()
+        val spreadsheetId = withFreshTokenRetry { accessToken ->
+            resolveActiveSpreadsheetId(accessToken, settings.linkedSpreadsheetId)
+                ?: googleSheetsClient.createWorkbookSpreadsheet(accessToken).getOrThrow()
+        }
+        pushLocalSnapshotToSpreadsheet(
+            spreadsheetId = spreadsheetId,
+            existingMediaFolderId = settings.linkedMediaFolderId,
+            deviceId = settings.deviceId,
+            nowMs = nowMs,
+        )
+    }
+
+    suspend fun syncWithGoogleSheets(
+        nowMs: Long = System.currentTimeMillis(),
+    ): Result<CloudSyncOutcome> = runCatching {
+        val settings = settingsRepository.getSettings()
+
+        // 1. Resolve active spreadsheetId (linked if active -> discover existing -> create new).
+        val existingSpreadsheetId = withFreshTokenRetry { accessToken ->
+            resolveActiveSpreadsheetId(accessToken, settings.linkedSpreadsheetId)
+        }
+        if (existingSpreadsheetId == null) {
+            val createdSpreadsheetId = withFreshTokenRetry { accessToken ->
+                googleSheetsClient.createWorkbookSpreadsheet(accessToken).getOrThrow()
+            }
+            val pushedMeta = pushLocalSnapshotToSpreadsheet(
+                spreadsheetId = createdSpreadsheetId,
+                existingMediaFolderId = settings.linkedMediaFolderId,
+                deviceId = settings.deviceId,
+                nowMs = nowMs,
+            )
+            return@runCatching CloudSyncOutcome.Synced(
+                meta = pushedMeta,
+                mergedRemoteCount = 0,
+                pushed = true,
+            )
+        }
+
+        // 2. Read remote workbook.
+        val remoteWorkbook = withFreshTokenRetry { accessToken ->
+            googleSheetsClient.readWorkbook(
+                accessToken = accessToken,
+                spreadsheetId = existingSpreadsheetId,
+            ).getOrThrow()
+        }
+
+        // 3. Compute 3-way diff.
+        val diff = buildDiffPreview(
+            sourceFormat = BackupFormat.GOOGLE_SHEETS,
+            remoteWorkbook = remoteWorkbook,
+            extraPresentMediaSha256 = emptySet(),
+        )
+
+        // 4. Detect remote changes safely before any push.
+        val remoteDiffCount = diff.newItems.size +
+            diff.editedItems.size +
+            diff.deletedItems.size +
+            diff.conflicts.size
+        val remoteChanged = (remoteWorkbook.entries.isNotEmpty() || remoteWorkbook.tags.isNotEmpty()) &&
+            remoteWorkbook.meta.checksum != settings.lastRemoteChecksum &&
+            !diff.isEmpty
+
+        if (remoteChanged && diff.hasConflicts) {
+            if (existingSpreadsheetId != settings.linkedSpreadsheetId) {
+                settingsRepository.updateSyncLinks(
+                    spreadsheetId = existingSpreadsheetId,
+                    mediaFolderId = settings.linkedMediaFolderId,
+                    lastExportIso = settings.lastExportIso,
+                )
+            }
+            settingsRepository.setLastBackupError(
+                "Sync paused: ${diff.conflicts.size} conflict(s) need review",
+            )
+            return@runCatching CloudSyncOutcome.ConflictsDetected(diffPreview = diff)
+        }
+
+        if (remoteChanged && !diff.hasConflicts) {
+            applyApprovedRestore(
+                diff = diff,
+                resolutions = emptyMap(),
+            ).getOrThrow()
+            val pushedMeta = pushLocalSnapshotToSpreadsheet(
+                spreadsheetId = existingSpreadsheetId,
+                existingMediaFolderId = settings.linkedMediaFolderId,
+                deviceId = settings.deviceId,
+                nowMs = nowMs,
+            )
+            return@runCatching CloudSyncOutcome.Synced(
+                meta = pushedMeta,
+                mergedRemoteCount = remoteDiffCount,
+                pushed = true,
+            )
+        }
+
+        // 5. Remote did not change (or sheet is empty): push only if local snapshot changed.
+        val (localEntries, _) = backupDataGateway.exportSnapshot()
+        val lastSyncedHashes = backupDataGateway.getLastSyncedContentHashes()
+        val hasLocalEntryChanges = localEntries.any { details ->
+            lastSyncedHashes[details.entry.id] != WorkbookMapper.computeLocalEntrySyncHash(details)
+        } || lastSyncedHashes.keys.any { syncedId ->
+            localEntries.none { it.entry.id == syncedId }
+        }
+        val hasUnuploadedMedia = localEntries.any { details ->
+            details.attachments.any { it.driveFileId.isNullOrBlank() }
+        }
+        val needsPush = (remoteWorkbook.entries.isEmpty() && localEntries.isNotEmpty()) ||
+            settings.lastRemoteChecksum != remoteWorkbook.meta.checksum ||
+            hasLocalEntryChanges ||
+            hasUnuploadedMedia
+
+        if (!needsPush) {
+            val effectiveLastExportIso = settings.lastExportIso
+                ?: remoteWorkbook.meta.lastExportIso.ifBlank { null }
+            settingsRepository.updateSyncState(
+                spreadsheetId = existingSpreadsheetId,
+                mediaFolderId = settings.linkedMediaFolderId,
+                lastExportIso = effectiveLastExportIso,
+                lastRemoteChecksum = remoteWorkbook.meta.checksum.ifBlank { settings.lastRemoteChecksum },
+                lastBackupSuccessAtMs = nowMs,
+                lastBackupError = null,
+            )
+            return@runCatching CloudSyncOutcome.UpToDate(lastExportIso = effectiveLastExportIso)
+        }
+
+        val pushedMeta = pushLocalSnapshotToSpreadsheet(
+            spreadsheetId = existingSpreadsheetId,
+            existingMediaFolderId = settings.linkedMediaFolderId,
+            deviceId = settings.deviceId,
+            nowMs = nowMs,
+        )
+        CloudSyncOutcome.Synced(
+            meta = pushedMeta,
+            mergedRemoteCount = 0,
+            pushed = true,
+        )
+    }
+
+    suspend fun previewGoogleSheetsPull(): Result<SyncDiffPreview> = runCatching {
+        val settings = settingsRepository.getSettings()
+        val spreadsheetId = withFreshTokenRetry { accessToken ->
+            resolveActiveSpreadsheetId(accessToken, settings.linkedSpreadsheetId)
+        } ?: throw IllegalStateException("No linked Google Sheet found. Push or link a backup first.")
+
+        val remoteWorkbook = withFreshTokenRetry { accessToken ->
+            googleSheetsClient.readWorkbook(
+                accessToken = accessToken,
+                spreadsheetId = spreadsheetId,
+            ).getOrThrow()
+        }
+
+        buildDiffPreview(
+            sourceFormat = BackupFormat.GOOGLE_SHEETS,
+            remoteWorkbook = remoteWorkbook,
+            extraPresentMediaSha256 = emptySet(),
+        )
+    }
+
+    suspend fun linkSpreadsheetId(rawInput: String): Result<String> = runCatching {
+        val parsedId = parseSpreadsheetId(rawInput)
+            ?: throw IllegalArgumentException(
+                "Enter a valid Google Sheet ID or https://docs.google.com/spreadsheets/d/... URL.",
+            )
+        val settings = settingsRepository.getSettings()
+        settingsRepository.updateSyncState(
+            spreadsheetId = parsedId,
+            mediaFolderId = settings.linkedMediaFolderId,
+            lastExportIso = settings.lastExportIso,
+            lastRemoteChecksum = null,
+            lastBackupSuccessAtMs = settings.lastBackupSuccessAtMs,
+            lastBackupError = null,
+        )
+        parsedId
+    }
+
+    suspend fun unlinkSpreadsheet() {
+        val settings = settingsRepository.getSettings()
+        settingsRepository.updateSyncState(
+            spreadsheetId = null,
+            mediaFolderId = null,
+            lastExportIso = settings.lastExportIso,
+            lastRemoteChecksum = null,
+            lastBackupSuccessAtMs = settings.lastBackupSuccessAtMs,
+            lastBackupError = null,
+        )
+    }
+
+    // ---- Transactional User-Approved Merge Restore ----
+
+    suspend fun applyApprovedRestore(
+        diff: SyncDiffPreview,
+        resolutions: Map<String, ConflictResolution>,
+        extractedOrDownloadedMedia: Map<String, PendingAttachment> = emptyMap(),
+    ): Result<Unit> = runCatching {
+        val mergedMedia = LinkedHashMap<String, PendingAttachment>(extractedOrDownloadedMedia)
+
+        // For Google Sheets restores, fetch any missing media attachments from Drive before merging.
+        if (diff.sourceFormat == BackupFormat.GOOGLE_SHEETS && diff.missingMediaIds.isNotEmpty()) {
+            for (rawToken in diff.missingMediaIds) {
+                val tokenRef = WorkbookMapper.parseMediaToken(rawToken) ?: continue
+                if (tokenRef.isLocalPath || tokenRef.primaryId.isBlank()) continue
+                if (tokenRef.sha256.isNotEmpty() && tokenRef.sha256 in mergedMedia) continue
+
+                val bytes = runCatching {
+                    withFreshTokenRetry { accessToken ->
+                        googleDriveClient.downloadMediaFile(
+                            accessToken = accessToken,
+                            driveFileId = tokenRef.primaryId,
+                        ).getOrThrow()
+                    }
+                }.getOrNull() ?: continue
+
+                val mimeType = normalizeSupportedMimeType(tokenRef.mimeType)
+                val pending = runCatching {
+                    mediaStorage.writeVerifiedBytes(
+                        uuid = UuidV7.generate(),
+                        mimeType = mimeType,
+                        bytes = bytes,
+                    )
+                }.getOrNull() ?: continue
+
+                mergedMedia[tokenRef.rawToken] = pending
+                mergedMedia[tokenRef.primaryId] = pending
+                mergedMedia[pending.sha256] = pending
+                if (tokenRef.sha256.isNotEmpty()) {
+                    mergedMedia[tokenRef.sha256] = pending
+                }
+            }
+        }
+
+        backupDataGateway.applyMergeRestore(
+            diff = diff,
+            resolutions = resolutions,
+            downloadedMedia = mergedMedia,
+        )
+    }
+
+    private suspend fun <T> withFreshTokenRetry(block: suspend (accessToken: String) -> T): T {
+        val token = googleAuthProvider.getAccessToken().getOrThrow()
+        return try {
+            block(token)
+        } catch (_: GoogleApiUnauthorizedException) {
+            googleAuthProvider.invalidateAccessToken()
+            val refreshedToken = googleAuthProvider.getAccessToken().getOrThrow()
+            block(refreshedToken)
+        }
+    }
+
+    private suspend fun resolveActiveSpreadsheetId(
+        accessToken: String,
+        linkedSpreadsheetId: String?,
+    ): String? {
+        val trimmedLinked = linkedSpreadsheetId?.trim()?.takeIf { it.isNotEmpty() }
+        if (trimmedLinked != null) {
+            val active = googleDriveClient.isFileActive(accessToken, trimmedLinked).getOrThrow()
+            if (active) {
+                return trimmedLinked
+            }
+        }
+        return googleDriveClient.findExistingSpreadsheet(accessToken).getOrThrow()
+    }
+
+    private suspend fun pushLocalSnapshotToSpreadsheet(
+        spreadsheetId: String,
+        existingMediaFolderId: String?,
+        deviceId: String,
+        nowMs: Long,
+    ): SyncMetaRecord {
         val (entries, tags) = backupDataGateway.exportSnapshot()
-
-        val spreadsheetId = settings.linkedSpreadsheetId?.takeIf { it.isNotBlank() }
-            ?: googleSheetsClient.createWorkbookSpreadsheet(accessToken).getOrThrow()
-
         val unuploadedAttachments = entries
             .flatMap { it.attachments }
             .filter { it.driveFileId.isNullOrBlank() }
 
-        var mediaFolderId = settings.linkedMediaFolderId?.takeIf { it.isNotBlank() }
+        var mediaFolderId = existingMediaFolderId?.takeIf { it.isNotBlank() }
         val uploadedDriveIdsByAttachmentId = LinkedHashMap<String, String>()
 
         if (unuploadedAttachments.isNotEmpty()) {
-            mediaFolderId = googleDriveClient.ensureMediaFolder(
-                accessToken = accessToken,
-                existingFolderId = mediaFolderId,
-            ).getOrThrow()
+            mediaFolderId = withFreshTokenRetry { accessToken ->
+                googleDriveClient.ensureMediaFolder(
+                    accessToken = accessToken,
+                    existingFolderId = mediaFolderId,
+                ).getOrThrow()
+            }
 
             val driveIdBySha256 = LinkedHashMap<String, String>()
             for (attachment in unuploadedAttachments) {
@@ -196,13 +464,16 @@ class BackupCoordinator @Inject constructor(
                 }
                 val bytes = mediaStorage.readBytes(attachment.localFilename) ?: continue
                 val filename = attachment.localFilename.substringAfterLast('/')
-                val driveFileId = googleDriveClient.uploadMediaFile(
-                    accessToken = accessToken,
-                    folderId = mediaFolderId,
-                    filename = filename,
-                    mimeType = attachment.mimeType,
-                    bytes = bytes,
-                ).getOrThrow()
+                val folderId = mediaFolderId
+                val driveFileId = withFreshTokenRetry { accessToken ->
+                    googleDriveClient.uploadMediaFile(
+                        accessToken = accessToken,
+                        folderId = folderId,
+                        filename = filename,
+                        mimeType = attachment.mimeType,
+                        bytes = bytes,
+                    ).getOrThrow()
+                }
                 driveIdBySha256[attachment.sha256] = driveFileId
                 uploadedDriveIdsByAttachmentId[attachment.id] = driveFileId
             }
@@ -223,14 +494,16 @@ class BackupCoordinator @Inject constructor(
         val workbook = WorkbookMapper.toWorkbook(
             entries = entriesWithDriveIds,
             tags = tags,
-            deviceId = settings.deviceId,
+            deviceId = deviceId,
         )
 
-        googleSheetsClient.writeWorkbook(
-            accessToken = accessToken,
-            spreadsheetId = spreadsheetId,
-            workbook = workbook,
-        ).getOrThrow()
+        withFreshTokenRetry { accessToken ->
+            googleSheetsClient.writeWorkbook(
+                accessToken = accessToken,
+                spreadsheetId = spreadsheetId,
+                workbook = workbook,
+            ).getOrThrow()
+        }
 
         val entryHashes = entriesWithDriveIds.associate { details ->
             details.entry.id to WorkbookMapper.computeLocalEntrySyncHash(details)
@@ -239,81 +512,16 @@ class BackupCoordinator @Inject constructor(
             entryHashes = entryHashes,
             driveFileIdsByAttachmentId = uploadedDriveIdsByAttachmentId,
         )
-        settingsRepository.updateSyncLinks(
+        settingsRepository.updateSyncState(
             spreadsheetId = spreadsheetId,
             mediaFolderId = mediaFolderId,
             lastExportIso = workbook.meta.lastExportIso,
+            lastRemoteChecksum = workbook.meta.checksum,
+            lastBackupSuccessAtMs = nowMs,
+            lastBackupError = null,
         )
 
-        workbook.meta
-    }
-
-    suspend fun previewGoogleSheetsPull(): Result<SyncDiffPreview> = runCatching {
-        val accessToken = googleAuthProvider.getAccessToken().getOrThrow()
-        val settings = settingsRepository.getSettings()
-        val spreadsheetId = settings.linkedSpreadsheetId?.takeIf { it.isNotBlank() }
-            ?: throw IllegalStateException("No linked Google Sheet found. Push a backup first.")
-
-        val remoteWorkbook = googleSheetsClient.readWorkbook(
-            accessToken = accessToken,
-            spreadsheetId = spreadsheetId,
-        ).getOrThrow()
-
-        buildDiffPreview(
-            sourceFormat = BackupFormat.GOOGLE_SHEETS,
-            remoteWorkbook = remoteWorkbook,
-            extraPresentMediaSha256 = emptySet(),
-        )
-    }
-
-    // ---- Transactional User-Approved Merge Restore ----
-
-    suspend fun applyApprovedRestore(
-        diff: SyncDiffPreview,
-        resolutions: Map<String, ConflictResolution>,
-        extractedOrDownloadedMedia: Map<String, PendingAttachment> = emptyMap(),
-    ): Result<Unit> = runCatching {
-        val mergedMedia = LinkedHashMap<String, PendingAttachment>(extractedOrDownloadedMedia)
-
-        // For Google Sheets restores, fetch any missing media attachments from Drive before merging.
-        if (diff.sourceFormat == BackupFormat.GOOGLE_SHEETS && diff.missingMediaIds.isNotEmpty()) {
-            val tokenResult = googleAuthProvider.getAccessToken()
-            val accessToken = tokenResult.getOrNull()
-            if (accessToken != null) {
-                for (rawToken in diff.missingMediaIds) {
-                    val tokenRef = WorkbookMapper.parseMediaToken(rawToken) ?: continue
-                    if (tokenRef.isLocalPath || tokenRef.primaryId.isBlank()) continue
-                    if (tokenRef.sha256.isNotEmpty() && tokenRef.sha256 in mergedMedia) continue
-
-                    val bytes = googleDriveClient.downloadMediaFile(
-                        accessToken = accessToken,
-                        driveFileId = tokenRef.primaryId,
-                    ).getOrNull() ?: continue
-
-                    val mimeType = normalizeSupportedMimeType(tokenRef.mimeType)
-                    val pending = runCatching {
-                        mediaStorage.writeVerifiedBytes(
-                            uuid = UuidV7.generate(),
-                            mimeType = mimeType,
-                            bytes = bytes,
-                        )
-                    }.getOrNull() ?: continue
-
-                    mergedMedia[tokenRef.rawToken] = pending
-                    mergedMedia[tokenRef.primaryId] = pending
-                    mergedMedia[pending.sha256] = pending
-                    if (tokenRef.sha256.isNotEmpty()) {
-                        mergedMedia[tokenRef.sha256] = pending
-                    }
-                }
-            }
-        }
-
-        backupDataGateway.applyMergeRestore(
-            diff = diff,
-            resolutions = resolutions,
-            downloadedMedia = mergedMedia,
-        )
+        return workbook.meta
     }
 
     private suspend fun buildDiffPreview(
@@ -355,4 +563,19 @@ class BackupCoordinator @Inject constructor(
             "image/jpeg", "image/jpg" -> "image/jpeg"
             else -> "image/webp"
         }
+
+    companion object {
+        private val SPREADSHEET_URL_REGEX = Regex("""/spreadsheets/d/([a-zA-Z0-9_-]+)""")
+        private val RAW_SPREADSHEET_ID_REGEX = Regex("""^[a-zA-Z0-9_-]+$""")
+
+        fun parseSpreadsheetId(rawInput: String): String? {
+            val trimmed = rawInput.trim()
+            if (trimmed.isEmpty()) return null
+            val urlMatch = SPREADSHEET_URL_REGEX.find(trimmed)
+            if (urlMatch != null) {
+                return urlMatch.groupValues[1].takeIf { it.isNotBlank() }
+            }
+            return trimmed.takeIf { RAW_SPREADSHEET_ID_REGEX.matches(it) }
+        }
+    }
 }

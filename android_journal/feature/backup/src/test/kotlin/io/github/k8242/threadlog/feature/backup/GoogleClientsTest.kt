@@ -9,6 +9,7 @@ import io.github.k8242.threadlog.core.model.SheetEntryRow
 import io.github.k8242.threadlog.core.model.SheetTagRow
 import io.github.k8242.threadlog.core.model.SyncMetaRecord
 import io.github.k8242.threadlog.core.model.contract.MediaCompressor
+import io.github.k8242.threadlog.feature.backup.cloud.GoogleApiUnauthorizedException
 import io.github.k8242.threadlog.feature.backup.cloud.GoogleDriveClient
 import io.github.k8242.threadlog.feature.backup.cloud.GoogleSheetsClient
 import io.github.k8242.threadlog.feature.backup.sync.WorkbookMapper
@@ -136,10 +137,16 @@ class GoogleClientsTest {
 
     @Test
     fun googleDriveClient_createFolderMultipartUploadAndDownloadWithSizeCeiling() = runTest {
-        // 1. ensureMediaFolder when no existing folder -> creates ThreadLog_Media
+        // 1. ensureMediaFolder when no existing folder -> searches first, then creates ThreadLog_Media
+        server.enqueue(MockResponse().setResponseCode(200).setBody("""{"files":[]}"""))
         server.enqueue(MockResponse().setResponseCode(200).setBody("""{"id":"folder-42"}"""))
         val folderId = driveClient.ensureMediaFolder("tok-drive", null).getOrThrow()
         assertThat(folderId).isEqualTo("folder-42")
+
+        val searchReq = server.takeRequest()
+        assertThat(searchReq.method).isEqualTo("GET")
+        assertThat(searchReq.requestUrl?.encodedPath).isEqualTo("/drive/v3/files")
+        assertThat(searchReq.requestUrl?.queryParameter("q")).contains(GoogleDriveClient.MEDIA_FOLDER_NAME)
 
         val folderReq = server.takeRequest()
         assertThat(folderReq.method).isEqualTo("POST")
@@ -157,12 +164,27 @@ class GoogleClientsTest {
         assertThat(verifyReq.requestUrl?.encodedPath).isEqualTo("/drive/v3/files/folder-42")
         assertThat(verifyReq.requestUrl?.queryParameter("fields")).isEqualTo("id,trashed")
 
-        // 2b. ensureMediaFolder when existing folder is trashed -> recreates folder
+        // 2b. ensureMediaFolder when existing folder is trashed -> discovers existing folder before creating
         server.enqueue(MockResponse().setResponseCode(200).setBody("""{"id":"folder-old","trashed":true}"""))
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setBody("""{"files":[{"id":"folder-discovered","name":"ThreadLog_Media"}]}"""),
+        )
+        val discoveredId = driveClient.ensureMediaFolder("tok-drive", "folder-old").getOrThrow()
+        assertThat(discoveredId).isEqualTo("folder-discovered")
+        server.takeRequest() // GET verify
+        val discoverReq = server.takeRequest() // GET search
+        assertThat(discoverReq.method).isEqualTo("GET")
+
+        // 2c. ensureMediaFolder when existing is trashed AND none discovered -> recreates folder
+        server.enqueue(MockResponse().setResponseCode(200).setBody("""{"id":"folder-old","trashed":true}"""))
+        server.enqueue(MockResponse().setResponseCode(200).setBody("""{"files":[]}"""))
         server.enqueue(MockResponse().setResponseCode(200).setBody("""{"id":"folder-new"}"""))
         val recreatedId = driveClient.ensureMediaFolder("tok-drive", "folder-old").getOrThrow()
         assertThat(recreatedId).isEqualTo("folder-new")
         server.takeRequest() // GET verify
+        server.takeRequest() // GET search
         val recreateReq = server.takeRequest() // POST create
         assertThat(recreateReq.method).isEqualTo("POST")
 
@@ -218,6 +240,53 @@ class GoogleClientsTest {
         val oversizedResult = driveClient.downloadMediaFile("tok-drive", "file-too-big")
         assertThat(oversizedResult.isFailure).isTrue()
         assertThat(oversizedResult.exceptionOrNull()).isInstanceOf(IllegalArgumentException::class.java)
+    }
+
+    @Test
+    fun googleDriveClient_discoveryIsFileActiveAndUnauthorizedClassification() = runTest {
+        // findExistingSpreadsheet with escaped title
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setBody("""{"files":[{"id":"sheet-found-1","name":"Alice's Backup"}]}"""),
+        )
+        val foundSheet = driveClient.findExistingSpreadsheet("tok", "Alice's Backup").getOrThrow()
+        assertThat(foundSheet).isEqualTo("sheet-found-1")
+        val sheetQueryReq = server.takeRequest()
+        assertThat(sheetQueryReq.requestUrl?.queryParameter("q"))
+            .isEqualTo("name = 'Alice\\'s Backup' and mimeType = 'application/vnd.google-apps.spreadsheet' and trashed = false")
+        assertThat(sheetQueryReq.requestUrl?.queryParameter("orderBy")).isEqualTo("modifiedTime desc")
+        assertThat(sheetQueryReq.requestUrl?.queryParameter("pageSize")).isEqualTo("1")
+        assertThat(sheetQueryReq.requestUrl?.queryParameter("fields")).isEqualTo("files(id,name)")
+
+        // findExistingMediaFolder returning null when empty
+        server.enqueue(MockResponse().setResponseCode(200).setBody("""{"files":[]}"""))
+        assertThat(driveClient.findExistingMediaFolder("tok").getOrThrow()).isNull()
+        server.takeRequest()
+
+        // isFileActive: active, trashed, 404
+        server.enqueue(MockResponse().setResponseCode(200).setBody("""{"id":"f-1","trashed":false}"""))
+        assertThat(driveClient.isFileActive("tok", "f-1").getOrThrow()).isTrue()
+        server.takeRequest()
+
+        server.enqueue(MockResponse().setResponseCode(200).setBody("""{"id":"f-2","trashed":true}"""))
+        assertThat(driveClient.isFileActive("tok", "f-2").getOrThrow()).isFalse()
+        server.takeRequest()
+
+        server.enqueue(MockResponse().setResponseCode(404).setBody("""{"error":{"code":404}}"""))
+        assertThat(driveClient.isFileActive("tok", "f-missing").getOrThrow()).isFalse()
+        server.takeRequest()
+
+        // 401 classification in both Drive and Sheets clients
+        server.enqueue(MockResponse().setResponseCode(401).setBody("""{"error":"unauthorized"}"""))
+        val drive401 = driveClient.isFileActive("expired-tok", "f-1")
+        assertThat(drive401.exceptionOrNull()).isInstanceOf(GoogleApiUnauthorizedException::class.java)
+        server.takeRequest()
+
+        server.enqueue(MockResponse().setResponseCode(401).setBody("""{"error":"unauthorized"}"""))
+        val sheets401 = sheetsClient.readWorkbook("expired-tok", "sheet-1")
+        assertThat(sheets401.exceptionOrNull()).isInstanceOf(GoogleApiUnauthorizedException::class.java)
+        server.takeRequest()
     }
 
     private fun sampleWorkbook(): BackupWorkbook {

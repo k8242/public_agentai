@@ -219,4 +219,17 @@ interface SettingsRepository {
     suspend fun setColorScheme(colorScheme: AppColorScheme) {}
     suspend fun setThemeMode(themeMode: ThemeMode) {}
     suspend fun setTagSortOrder(sortOrder: TagSortOrder) {}
+    suspend fun setGoogleOAuthClientId(clientId: String?) {}
+    suspend fun updateSyncState(
+        spreadsheetId: String?,
+        mediaFolderId: String?,
+        lastExportIso: String?,
+        lastRemoteChecksum: String?,
+        lastBackupSuccessAtMs: Long,
+        lastBackupError: String? = null,
+    ) {
+        updateSyncLinks(spreadsheetId, mediaFolderId, lastExportIso)
+    }
+    suspend fun setLastBackupError(error: String?) {}
+    suspend fun recordUserActivity(atMs: Long = System.currentTimeMillis()) {}
 }
