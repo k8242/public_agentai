@@ -910,7 +910,7 @@ private fun OAuthSetupSection(
                 fontWeight = FontWeight.SemiBold,
             )
             Text(
-                text = "Open Google Cloud Console below to enable APIs and create a Desktop app OAuth 2.0 Client ID, then paste the credentials here:",
+                text = "Follow these steps in Google Cloud Console to enable APIs, allow the drive.file scope, and create a Desktop app OAuth 2.0 Client ID:",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -925,12 +925,17 @@ private fun OAuthSetupSection(
                 onClick = { onOpenUrl(GOOGLE_CLOUD_ENABLE_DRIVE_API_URL) },
             )
             OAuthConsoleLinkRow(
-                label = "3. OAuth Consent Screen (add yourself as Test User)",
+                label = "3. Audience (add yourself as Test User / Publish)",
                 enabled = enabled,
-                onClick = { onOpenUrl(GOOGLE_CLOUD_OAUTH_CONSENT_URL) },
+                onClick = { onOpenUrl(GOOGLE_CLOUD_OAUTH_AUDIENCE_URL) },
             )
             OAuthConsoleLinkRow(
-                label = "4. Create OAuth Client ID (choose Desktop app)",
+                label = "4. Data Access (add drive.file scope)",
+                enabled = enabled,
+                onClick = { onOpenUrl(GOOGLE_CLOUD_OAUTH_DATA_ACCESS_URL) },
+            )
+            OAuthConsoleLinkRow(
+                label = "5. Create OAuth Client ID (choose Desktop app)",
                 enabled = enabled,
                 onClick = { onOpenUrl(GOOGLE_CLOUD_CREATE_OAUTH_CLIENT_URL) },
             )
@@ -946,13 +951,13 @@ private fun OAuthSetupSection(
             OutlinedTextField(
                 value = clientSecretInput,
                 onValueChange = { clientSecretInput = it },
-                label = { Text("Client Secret (Optional)") },
+                label = { Text("Client Secret (required for Desktop app)") },
                 placeholder = {
                     Text(
                         if (hasStoredClientSecret) {
-                            "Saved (re-enter to keep/replace, blank clears)"
+                            "Saved — leave blank to keep existing"
                         } else {
-                            "Optional for Desktop OAuth clients"
+                            "GOCSPX-..."
                         },
                     )
                 },
@@ -1321,8 +1326,10 @@ private const val GOOGLE_CLOUD_ENABLE_SHEETS_API_URL =
     "https://console.cloud.google.com/apis/library/sheets.googleapis.com"
 private const val GOOGLE_CLOUD_ENABLE_DRIVE_API_URL =
     "https://console.cloud.google.com/apis/library/drive.googleapis.com"
-private const val GOOGLE_CLOUD_OAUTH_CONSENT_URL =
-    "https://console.cloud.google.com/apis/credentials/consent"
+private const val GOOGLE_CLOUD_OAUTH_AUDIENCE_URL =
+    "https://console.cloud.google.com/auth/audience"
+private const val GOOGLE_CLOUD_OAUTH_DATA_ACCESS_URL =
+    "https://console.cloud.google.com/auth/scopes"
 private const val GOOGLE_CLOUD_CREATE_OAUTH_CLIENT_URL =
     "https://console.cloud.google.com/apis/credentials/oauthclient"
 private const val GOOGLE_SHEETS_OPEN_PREFIX =

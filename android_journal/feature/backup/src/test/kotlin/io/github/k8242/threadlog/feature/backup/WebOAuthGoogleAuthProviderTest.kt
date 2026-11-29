@@ -333,6 +333,44 @@ class WebOAuthGoogleAuthProviderTest {
         assertThat(completedResult.getOrNull()).isEqualTo("fg@example.com")
     }
 
+    @Test
+    fun tokenExchange_rejectsTokenMissingDriveFileScopeAndPreservesSavedSecretOnClientIdEdit() = runTest {
+        val provider = createProvider()
+        provider.updateOAuthCredentials(
+            clientId = "desktop-client-1.apps.googleusercontent.com",
+            clientSecret = "GOCSPX-initial-secret",
+        )
+        assertThat(provider.hasStoredClientSecret()).isTrue()
+
+        // Updating only Client ID with blank/null secret must preserve the already-saved secret.
+        provider.updateOAuthCredentials(
+            clientId = "desktop-client-2.apps.googleusercontent.com",
+            clientSecret = null,
+        )
+        assertThat(provider.hasStoredClientSecret()).isTrue()
+        assertThat(tokenStore.readClientSecret()).isEqualTo("GOCSPX-initial-secret")
+
+        // If Google returns a token whose granted scopes omit drive.file, fail clearly without storing tokens.
+        val authUrl = provider.prepareWebSignInUrl().getOrThrow().toHttpUrl()
+        val state = authUrl.queryParameter("state")!!
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setBody(
+                    """{"access_token":"tok-no-drive","refresh_token":"ref-no-drive","expires_in":3600,"scope":"openid https://www.googleapis.com/auth/userinfo.email"}""",
+                ),
+        )
+        val result = provider.handleRedirectUri("io.github.k8242.threadlog:/oauth2redirect?code=ok&state=$state")
+        assertThat(result.isFailure).isTrue()
+        assertThat(result.exceptionOrNull()?.message).contains("drive.file")
+        assertThat(tokenStore.readTokens()).isNull()
+        assertThat(provider.observeAuthState().first()).isEqualTo(GoogleAuthState.SignedOut)
+
+        // Clearing Client ID clears the saved secret too.
+        provider.updateOAuthCredentials(clientId = "", clientSecret = null)
+        assertThat(provider.hasStoredClientSecret()).isFalse()
+    }
+
     private fun parseFormBody(raw: String): Map<String, String> =
         raw.split('&')
             .filter { it.isNotBlank() }

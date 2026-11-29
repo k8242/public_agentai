@@ -266,7 +266,12 @@ class WebOAuthGoogleAuthProvider internal constructor(
         val trimmedId = clientId.trim().takeIf { it.isNotEmpty() }
         cachedSettingsClientId = trimmedId
         settingsRepository.setGoogleOAuthClientId(trimmedId)
-        tokenStore.writeClientSecret(clientSecret?.trim()?.takeIf { it.isNotEmpty() })
+        val trimmedSecret = clientSecret?.trim()?.takeIf { it.isNotEmpty() }
+        if (trimmedId == null) {
+            tokenStore.writeClientSecret(null)
+        } else if (trimmedSecret != null) {
+            tokenStore.writeClientSecret(trimmedSecret)
+        }
         bumpTokenStateRevision()
     }
 
@@ -482,6 +487,19 @@ class WebOAuthGoogleAuthProvider internal constructor(
 
         if (tokenDto.accessToken.isBlank()) {
             throw IOException("OAuth code exchange returned an empty access token.")
+        }
+
+        val grantedScopes = tokenDto.scope
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+            ?.split(Regex("\\s+"))
+            ?.toSet()
+        if (grantedScopes != null && DRIVE_FILE_SCOPE !in grantedScopes) {
+            throw IllegalStateException(
+                "Google Drive permission (drive.file) was not granted. Add " +
+                    "$DRIVE_FILE_SCOPE under Google Auth Platform \u2192 Data Access, " +
+                    "then sign in again and allow Drive file access.",
+            )
         }
 
         val email = extractEmailFromIdToken(tokenDto.idToken)
@@ -718,6 +736,7 @@ class WebOAuthGoogleAuthProvider internal constructor(
         @SerialName("refresh_token") val refreshToken: String? = null,
         @SerialName("expires_in") val expiresIn: Long? = null,
         @SerialName("id_token") val idToken: String? = null,
+        @SerialName("scope") val scope: String? = null,
     )
 
     @Serializable
