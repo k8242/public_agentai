@@ -61,6 +61,23 @@ data class Bookmark(
     val title: String? = null,
     val note: String? = null,
     val isCollapsed: Boolean = true,
+    val description: String? = null,
+    val siteName: String? = null,
+    val twitterCard: String? = null,
+    val imageUrl: String? = null,
+    val cachedThumbnailPath: String? = null,
+    val metadataFetchedAtMs: Long? = null,
+)
+
+@Serializable
+data class LinkPreviewMetadata(
+    val title: String? = null,
+    val description: String? = null,
+    val siteName: String? = null,
+    val twitterCard: String? = null,
+    val imageUrl: String? = null,
+    val cachedThumbnailPath: String? = null,
+    val fetchedAtMs: Long = 0L,
 )
 
 @Serializable

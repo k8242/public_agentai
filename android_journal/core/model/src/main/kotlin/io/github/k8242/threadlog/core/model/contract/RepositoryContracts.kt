@@ -15,6 +15,7 @@ import io.github.k8242.threadlog.core.model.DrawerOverviewSummary
 import io.github.k8242.threadlog.core.model.DrawerTagSummary
 import io.github.k8242.threadlog.core.model.EntryWithDetails
 import io.github.k8242.threadlog.core.model.HybridSearchResult
+import io.github.k8242.threadlog.core.model.LinkPreviewMetadata
 import io.github.k8242.threadlog.core.model.Tag
 import io.github.k8242.threadlog.core.model.TagSortOrder
 import io.github.k8242.threadlog.core.model.TaskPriority
@@ -160,6 +161,14 @@ interface BookmarkRepository {
     suspend fun updateBookmarkTitle(bookmarkId: String, title: String)
     suspend fun setCollapsed(bookmarkId: String, collapsed: Boolean)
     suspend fun getBookmarksMissingTitle(entryId: String): List<Bookmark>
+    suspend fun getBookmarksNeedingMetadata(entryId: String): List<Bookmark> =
+        getBookmarksMissingTitle(entryId)
+    suspend fun updateBookmarkMetadata(bookmarkId: String, metadata: LinkPreviewMetadata) {
+        val title = metadata.title?.trim()?.takeIf { it.isNotEmpty() }
+        if (title != null) {
+            updateBookmarkTitle(bookmarkId, title)
+        }
+    }
 }
 
 interface SearchRepository {

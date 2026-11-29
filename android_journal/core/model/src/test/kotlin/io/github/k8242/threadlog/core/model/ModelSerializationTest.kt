@@ -257,11 +257,31 @@ class ModelSerializationTest {
             title = "Example Page",
             note = "Read later",
             isCollapsed = false,
+            description = "Detailed OpenGraph summary",
+            siteName = "Example",
+            twitterCard = "summary_large_image",
+            imageUrl = "https://example.com/og.png",
+            cachedThumbnailPath = "/cache/link_previews/abc123.webp",
+            metadataFetchedAtMs = 1_763_600_000_000L,
         )
         assertThat(defaultJson.decodeFromString<Bookmark>(defaultJson.encodeToString(collapsedBookmark)))
             .isEqualTo(collapsedBookmark)
         assertThat(defaultJson.decodeFromString<Bookmark>(defaultJson.encodeToString(expandedBookmark)))
             .isEqualTo(expandedBookmark)
+
+        val previewMetadata = LinkPreviewMetadata(
+            title = "Example Page",
+            description = "Detailed OpenGraph summary",
+            siteName = "Example",
+            twitterCard = "summary_large_image",
+            imageUrl = "https://example.com/og.png",
+            cachedThumbnailPath = "/cache/link_previews/abc123.webp",
+            fetchedAtMs = 1_763_600_000_000L,
+        )
+        assertThat(defaultJson.decodeFromString<LinkPreviewMetadata>(defaultJson.encodeToString(previewMetadata)))
+            .isEqualTo(previewMetadata)
+        assertThat(defaultJson.decodeFromString<LinkPreviewMetadata>(defaultJson.encodeToString(LinkPreviewMetadata())))
+            .isEqualTo(LinkPreviewMetadata())
 
         val localAttachment = Attachment(
             id = "a1",

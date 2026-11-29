@@ -50,13 +50,23 @@ import io.github.k8242.threadlog.core.parser.SensitiveCredentialGuard
 import io.github.k8242.threadlog.core.parser.UuidV7
 import java.time.ZoneId
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapLatest
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @Singleton
@@ -81,50 +91,29 @@ class DefaultEntryRepository @Inject constructor(
     override fun observePagedEntries(
         filter: ChatFeedFilter,
         includeHiddenPlaceholders: Boolean,
-    ): Flow<PagingData<EntryWithDetails>> =
-        Pager(
-            config = PagingConfig(
-                pageSize = DEFAULT_PAGE_SIZE,
-                enablePlaceholders = true,
-                jumpThreshold = JUMP_THRESHOLD,
-                maxSize = MAX_PAGING_SIZE,
-            ),
-            pagingSourceFactory = {
-                val delegate = when (filter) {
-                    is ChatFeedFilter.All -> entryDao.pagingSourceAll(
-                        includeHidden = includeHiddenPlaceholders,
-                        untaggedOnly = filter.untaggedOnly,
-                        hideTodos = filter.hideTodos,
-                    )
+    ): Flow<PagingData<EntryWithDetails>> = flow {
+        coroutineScope {
+            val invalidationScope = this
+            val pagerFlow = Pager(
+                config = PagingConfig(
+                    pageSize = DEFAULT_PAGE_SIZE,
+                    enablePlaceholders = true,
+                    jumpThreshold = JUMP_THRESHOLD,
+                    maxSize = MAX_PAGING_SIZE,
+                ),
+                pagingSourceFactory = {
+                    val delegate = when (filter) {
+                        is ChatFeedFilter.All -> entryDao.pagingSourceAll(
+                            includeHidden = includeHiddenPlaceholders,
+                            untaggedOnly = filter.untaggedOnly,
+                            hideTodos = filter.hideTodos,
+                        )
 
-                    is ChatFeedFilter.Todos -> {
-                        val statuses = todoStatusesForMode(filter.mode)
-                        val priority = filter.priorityFilter?.name
-                        val (exactTagPath, subtreeLike) = normalizeTagPrefixFilter(filter.tagFullPath)
-                        when (filter.sortOrder) {
-                            TodoSortOrder.NEWEST -> entryDao.pagingSourceTodosByNewest(
-                                statuses = statuses,
-                                priorityFilter = priority,
-                                exactTagPath = exactTagPath,
-                                subtreeLikePattern = subtreeLike,
-                            )
-
-                            TodoSortOrder.PRIORITY -> entryDao.pagingSourceTodosByPriority(
-                                statuses = statuses,
-                                priorityFilter = priority,
-                                exactTagPath = exactTagPath,
-                                subtreeLikePattern = subtreeLike,
-                            )
-                        }
-                    }
-
-                    is ChatFeedFilter.TagSubtree -> {
-                        val (exactTagPath, subtreeLike) = normalizeTagPrefixFilter(filter.effectiveFullPath)
-                        val todoMode = filter.todoFilterMode
-                        if (todoMode != null) {
-                            val statuses = todoStatusesForMode(todoMode)
+                        is ChatFeedFilter.Todos -> {
+                            val statuses = todoStatusesForMode(filter.mode)
                             val priority = filter.priorityFilter?.name
-                            when (filter.todoSortOrder) {
+                            val (exactTagPath, subtreeLike) = normalizeTagPrefixFilter(filter.tagFullPath)
+                            when (filter.sortOrder) {
                                 TodoSortOrder.NEWEST -> entryDao.pagingSourceTodosByNewest(
                                     statuses = statuses,
                                     priorityFilter = priority,
@@ -139,25 +128,52 @@ class DefaultEntryRepository @Inject constructor(
                                     subtreeLikePattern = subtreeLike,
                                 )
                             }
-                        } else if (exactTagPath == null || subtreeLike == null) {
-                            entryDao.pagingSourceAll(includeHidden = false)
-                        } else {
-                            entryDao.pagingSourceByTagPrefix(
-                                exactTagPath = exactTagPath,
-                                subtreeLikePattern = subtreeLike,
-                            )
                         }
-                    }
 
-                    ChatFeedFilter.Archived -> entryDao.pagingSourceArchived()
-                }
-                BatchHydratingPagingSource(
-                    delegate = delegate,
-                    database = database,
-                    hydrator = hydrator,
-                )
-            },
-        ).flow
+                        is ChatFeedFilter.TagSubtree -> {
+                            val (exactTagPath, subtreeLike) = normalizeTagPrefixFilter(filter.effectiveFullPath)
+                            val todoMode = filter.todoFilterMode
+                            if (todoMode != null) {
+                                val statuses = todoStatusesForMode(todoMode)
+                                val priority = filter.priorityFilter?.name
+                                when (filter.todoSortOrder) {
+                                    TodoSortOrder.NEWEST -> entryDao.pagingSourceTodosByNewest(
+                                        statuses = statuses,
+                                        priorityFilter = priority,
+                                        exactTagPath = exactTagPath,
+                                        subtreeLikePattern = subtreeLike,
+                                    )
+
+                                    TodoSortOrder.PRIORITY -> entryDao.pagingSourceTodosByPriority(
+                                        statuses = statuses,
+                                        priorityFilter = priority,
+                                        exactTagPath = exactTagPath,
+                                        subtreeLikePattern = subtreeLike,
+                                    )
+                                }
+                            } else if (exactTagPath == null || subtreeLike == null) {
+                                entryDao.pagingSourceAll(includeHidden = false)
+                            } else {
+                                entryDao.pagingSourceByTagPrefix(
+                                    exactTagPath = exactTagPath,
+                                    subtreeLikePattern = subtreeLike,
+                                )
+                            }
+                        }
+
+                        ChatFeedFilter.Archived -> entryDao.pagingSourceArchived()
+                    }
+                    BatchHydratingPagingSource(
+                        delegate = delegate,
+                        database = database,
+                        hydrator = hydrator,
+                        invalidationScope = invalidationScope,
+                    )
+                },
+            ).flow
+            emitAll(pagerFlow)
+        }
+    }
 
     override fun observeEntry(entryId: String): Flow<EntryWithDetails?> =
         observeHydratedTables()
@@ -354,7 +370,8 @@ class DefaultEntryRepository @Inject constructor(
                 tagDao.upsertEntryTags(inlineEntryTags)
             }
 
-            // Reconcile URL bookmarks: keep existing title/note/collapsed for unchanged URLs,
+            // Reconcile URL bookmarks: keep existing rows untouched (preserving title, note,
+            // collapsed state, and all rich preview metadata fields) for unchanged URLs,
             // insert new ones collapsed, remove stale URLs.
             val existingBookmarks = bookmarkDao.getForEntry(entryId)
             val existingByUrl = existingBookmarks.associateBy { it.urlRaw }
@@ -1127,13 +1144,38 @@ class DefaultEntryRepository @Inject constructor(
         private val delegate: PagingSource<Int, EntryEntity>,
         private val database: ThreadLogDatabase,
         private val hydrator: EntryHydrator,
+        invalidationScope: CoroutineScope,
     ) : PagingSource<Int, EntryWithDetails>() {
 
+        private val loadStarted = AtomicBoolean(false)
+        private val observerReady = CompletableDeferred<Unit>()
+        private val bookmarkInvalidationJob: Job
+
         init {
+            bookmarkInvalidationJob = invalidationScope.launch(Dispatchers.IO) {
+                var isInitial = true
+                database.invalidationTracker
+                    .createFlow("bookmarks", emitInitialState = true)
+                    .collect {
+                        if (isInitial) {
+                            isInitial = false
+                            observerReady.complete(Unit)
+                        } else if (invalid) {
+                            cancel()
+                        } else if (loadStarted.get()) {
+                            invalidate()
+                        }
+                    }
+            }
+            bookmarkInvalidationJob.invokeOnCompletion {
+                observerReady.complete(Unit)
+            }
             delegate.registerInvalidatedCallback {
                 invalidate()
             }
             registerInvalidatedCallback {
+                observerReady.complete(Unit)
+                bookmarkInvalidationJob.cancel()
                 delegate.invalidate()
             }
             if (delegate.invalid) {
@@ -1148,6 +1190,11 @@ class DefaultEntryRepository @Inject constructor(
             get() = delegate.keyReuseSupported
 
         override suspend fun load(params: LoadParams<Int>): LoadResult<Int, EntryWithDetails> {
+            observerReady.await()
+            if (invalid) {
+                return LoadResult.Invalid()
+            }
+            loadStarted.set(true)
             return when (val result = delegate.load(params)) {
                 is LoadResult.Page -> {
                     val hydrated = if (result.data.isEmpty()) {

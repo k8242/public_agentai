@@ -724,6 +724,7 @@ fun MessageBubbleItem(
                             BookmarkList(
                                 bookmarks = entryWithDetails.bookmarks,
                                 onToggleCollapsed = onToggleBookmarkCollapsed,
+                                isSelectionMode = isSelectionMode,
                             )
                         }
 
@@ -1351,14 +1352,21 @@ private fun AttachmentGrid(
     }
 }
 
+private fun resolveLocalCachedThumbnail(cachedThumbnailPath: String?): File? {
+    val path = cachedThumbnailPath?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+    val file = File(path)
+    return if (file.isFile && file.exists() && file.length() > 0L) file else null
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun BookmarkList(
     bookmarks: List<Bookmark>,
     onToggleCollapsed: (bookmarkId: String, currentlyCollapsed: Boolean) -> Unit,
+    isSelectionMode: Boolean = false,
 ) {
     val uriHandler = LocalUriHandler.current
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         val collapsed = bookmarks.filter { it.isCollapsed }
         val expanded = bookmarks.filterNot { it.isCollapsed }
 
@@ -1368,27 +1376,44 @@ private fun BookmarkList(
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 collapsed.forEach { bookmark ->
+                    val cachedThumb = remember(bookmark.cachedThumbnailPath) {
+                        resolveLocalCachedThumbnail(bookmark.cachedThumbnailPath)
+                    }
+                    val chipLabel = bookmark.siteName?.takeIf { it.isNotBlank() } ?: bookmark.domain
                     Surface(
                         color = MaterialTheme.colorScheme.surfaceContainerHigh,
                         shape = RoundedCornerShape(14.dp),
                         border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant),
-                        modifier = Modifier.clickable {
-                            onToggleCollapsed(bookmark.id, true)
-                        },
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable(enabled = !isSelectionMode) {
+                                onToggleCollapsed(bookmark.id, true)
+                            },
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
                         ) {
-                            Icon(
-                                imageVector = Icons.Outlined.Link,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(14.dp),
-                            )
+                            if (cachedThumb != null) {
+                                AsyncImage(
+                                    model = cachedThumb,
+                                    contentDescription = null,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .size(18.dp)
+                                        .clip(RoundedCornerShape(4.dp)),
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Outlined.Link,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(14.dp),
+                                )
+                            }
                             Text(
-                                text = bookmark.domain,
+                                text = chipLabel,
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurface,
                                 maxLines = 1,
@@ -1407,62 +1432,195 @@ private fun BookmarkList(
         }
 
         expanded.forEach { bookmark ->
-            Surface(
-                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                shape = RoundedCornerShape(10.dp),
-                border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { onToggleCollapsed(bookmark.id, false) }
-                        .padding(horizontal = 10.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Link,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(18.dp),
+            ExpandedBookmarkPreviewCard(
+                bookmark = bookmark,
+                isSelectionMode = isSelectionMode,
+                onOpenUrl = { url -> runCatching { uriHandler.openUri(url) } },
+                onCollapse = { onToggleCollapsed(bookmark.id, false) },
+            )
+        }
+    }
+}
+
+@Composable
+private fun ExpandedBookmarkPreviewCard(
+    bookmark: Bookmark,
+    isSelectionMode: Boolean,
+    onOpenUrl: (String) -> Unit,
+    onCollapse: () -> Unit,
+) {
+    val cachedThumb = remember(bookmark.cachedThumbnailPath) {
+        resolveLocalCachedThumbnail(bookmark.cachedThumbnailPath)
+    }
+    val isCompactSummaryCard = bookmark.twitterCard.equals("summary", ignoreCase = true)
+    val cardShape = RoundedCornerShape(12.dp)
+
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        shape = cardShape,
+        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(cardShape)
+            .clickable(enabled = !isSelectionMode) { onOpenUrl(bookmark.urlRaw) },
+    ) {
+        when {
+            cachedThumb != null && !isCompactSummaryCard -> {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    AsyncImage(
+                        model = cachedThumb,
+                        contentDescription = bookmark.title?.takeIf { it.isNotBlank() } ?: bookmark.domain,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(136.dp)
+                            .background(MaterialTheme.colorScheme.surfaceContainerHighest),
                     )
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = bookmark.title?.takeIf { it.isNotBlank() } ?: bookmark.domain,
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Medium,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Text(
-                            text = bookmark.urlRaw,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                    IconButton(
-                        onClick = { runCatching { uriHandler.openUri(bookmark.urlRaw) } },
-                        modifier = Modifier.size(28.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Outlined.OpenInNew,
-                            contentDescription = "Open link in browser",
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(16.dp),
-                        )
-                    }
-                    Icon(
-                        imageVector = Icons.Outlined.ExpandLess,
-                        contentDescription = "Collapse bookmark",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(16.dp),
+                    BookmarkPreviewMetadataBlock(
+                        bookmark = bookmark,
+                        showLeadingLinkIcon = false,
+                        isSelectionMode = isSelectionMode,
+                        onOpenUrl = onOpenUrl,
+                        onCollapse = onCollapse,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
                     )
                 }
             }
+
+            cachedThumb != null && isCompactSummaryCard -> {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.Top,
+                ) {
+                    AsyncImage(
+                        model = cachedThumb,
+                        contentDescription = bookmark.title?.takeIf { it.isNotBlank() } ?: bookmark.domain,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .size(72.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(MaterialTheme.colorScheme.surfaceContainerHighest),
+                    )
+                    BookmarkPreviewMetadataBlock(
+                        bookmark = bookmark,
+                        showLeadingLinkIcon = false,
+                        isSelectionMode = isSelectionMode,
+                        onOpenUrl = onOpenUrl,
+                        onCollapse = onCollapse,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+
+            else -> {
+                BookmarkPreviewMetadataBlock(
+                    bookmark = bookmark,
+                    showLeadingLinkIcon = true,
+                    isSelectionMode = isSelectionMode,
+                    onOpenUrl = onOpenUrl,
+                    onCollapse = onCollapse,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun BookmarkPreviewMetadataBlock(
+    bookmark: Bookmark,
+    showLeadingLinkIcon: Boolean,
+    isSelectionMode: Boolean,
+    onOpenUrl: (String) -> Unit,
+    onCollapse: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val eyebrow = bookmark.siteName?.takeIf { it.isNotBlank() } ?: bookmark.domain
+    val displayTitle = bookmark.title?.takeIf { it.isNotBlank() } ?: bookmark.domain
+    val description = bookmark.description?.takeIf { it.isNotBlank() }
+
+    Column(
+        modifier = modifier,
+        verticalArrangement = Arrangement.spacedBy(3.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            if (showLeadingLinkIcon) {
+                Icon(
+                    imageVector = Icons.Outlined.Link,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(14.dp),
+                )
+            }
+            Text(
+                text = eyebrow,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            IconButton(
+                onClick = { if (!isSelectionMode) onOpenUrl(bookmark.urlRaw) },
+                enabled = !isSelectionMode,
+                modifier = Modifier.size(24.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Outlined.OpenInNew,
+                    contentDescription = "Open link in browser",
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(14.dp),
+                )
+            }
+            IconButton(
+                onClick = { if (!isSelectionMode) onCollapse() },
+                enabled = !isSelectionMode,
+                modifier = Modifier.size(24.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.ExpandLess,
+                    contentDescription = "Collapse bookmark",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(16.dp),
+                )
+            }
+        }
+        Text(
+            text = displayTitle,
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+        if (description != null) {
+            Text(
+                text = description,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        if (displayTitle != bookmark.urlRaw) {
+            Text(
+                text = bookmark.urlRaw,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
     }
 }

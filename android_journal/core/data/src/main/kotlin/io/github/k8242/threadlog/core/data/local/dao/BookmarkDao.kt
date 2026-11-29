@@ -32,6 +32,16 @@ interface BookmarkDao {
     )
     suspend fun getMissingTitleForEntry(entryId: String): List<BookmarkEntity>
 
+    @Query(
+        """
+        SELECT * FROM bookmarks
+        WHERE entry_id = :entryId
+          AND metadata_fetched_at_ms IS NULL
+        ORDER BY id ASC
+        """,
+    )
+    suspend fun getNeedingMetadataForEntry(entryId: String): List<BookmarkEntity>
+
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertIgnore(bookmark: BookmarkEntity): Long
 
@@ -52,6 +62,32 @@ interface BookmarkDao {
 
     @Query("UPDATE bookmarks SET title = :title WHERE id = :bookmarkId")
     suspend fun updateTitle(bookmarkId: String, title: String)
+
+    @Query(
+        """
+        UPDATE bookmarks
+        SET title = :title,
+            description = :description,
+            site_name = :siteName,
+            twitter_card = :twitterCard,
+            image_url = :imageUrl,
+            cached_thumbnail_path = :cachedThumbnailPath,
+            metadata_fetched_at_ms = :metadataFetchedAtMs,
+            is_collapsed = :isCollapsed
+        WHERE id = :bookmarkId
+        """,
+    )
+    suspend fun updateMetadata(
+        bookmarkId: String,
+        title: String?,
+        description: String?,
+        siteName: String?,
+        twitterCard: String?,
+        imageUrl: String?,
+        cachedThumbnailPath: String?,
+        metadataFetchedAtMs: Long,
+        isCollapsed: Boolean,
+    )
 
     @Query("UPDATE bookmarks SET is_collapsed = :collapsed WHERE id = :bookmarkId")
     suspend fun setCollapsed(bookmarkId: String, collapsed: Boolean)

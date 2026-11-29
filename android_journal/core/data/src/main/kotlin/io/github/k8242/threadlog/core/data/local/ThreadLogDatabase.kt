@@ -36,7 +36,7 @@ import io.github.k8242.threadlog.core.data.local.entity.TagEntity
         AutoTagRuleEntity::class,
         SyncEntryHashEntity::class,
     ],
-    version = 4,
+    version = 5,
     exportSchema = true,
 )
 abstract class ThreadLogDatabase : RoomDatabase() {
@@ -94,6 +94,29 @@ abstract class ThreadLogDatabase : RoomDatabase() {
                 )
                 connection.execSQL(
                     "ALTER TABLE entries ADD COLUMN is_highlighted INTEGER NOT NULL DEFAULT 0",
+                )
+            }
+        }
+
+        val MIGRATION_4_5: Migration = object : Migration(4, 5) {
+            override fun migrate(connection: SQLiteConnection) {
+                connection.execSQL(
+                    "ALTER TABLE bookmarks ADD COLUMN description TEXT DEFAULT NULL",
+                )
+                connection.execSQL(
+                    "ALTER TABLE bookmarks ADD COLUMN site_name TEXT DEFAULT NULL",
+                )
+                connection.execSQL(
+                    "ALTER TABLE bookmarks ADD COLUMN twitter_card TEXT DEFAULT NULL",
+                )
+                connection.execSQL(
+                    "ALTER TABLE bookmarks ADD COLUMN image_url TEXT DEFAULT NULL",
+                )
+                connection.execSQL(
+                    "ALTER TABLE bookmarks ADD COLUMN cached_thumbnail_path TEXT DEFAULT NULL",
+                )
+                connection.execSQL(
+                    "ALTER TABLE bookmarks ADD COLUMN metadata_fetched_at_ms INTEGER DEFAULT NULL",
                 )
             }
         }

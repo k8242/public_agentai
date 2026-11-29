@@ -147,6 +147,18 @@ data class BookmarkEntity(
     val note: String? = null,
     @ColumnInfo(name = "is_collapsed")
     val isCollapsed: Boolean = true,
+    @ColumnInfo(name = "description")
+    val description: String? = null,
+    @ColumnInfo(name = "site_name")
+    val siteName: String? = null,
+    @ColumnInfo(name = "twitter_card")
+    val twitterCard: String? = null,
+    @ColumnInfo(name = "image_url")
+    val imageUrl: String? = null,
+    @ColumnInfo(name = "cached_thumbnail_path")
+    val cachedThumbnailPath: String? = null,
+    @ColumnInfo(name = "metadata_fetched_at_ms")
+    val metadataFetchedAtMs: Long? = null,
 )
 
 @Entity(

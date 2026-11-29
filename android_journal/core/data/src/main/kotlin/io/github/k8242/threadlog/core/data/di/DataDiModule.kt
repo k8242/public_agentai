@@ -95,6 +95,7 @@ abstract class DataDiModule {
                     ThreadLogDatabase.MIGRATION_1_2,
                     ThreadLogDatabase.MIGRATION_2_3,
                     ThreadLogDatabase.MIGRATION_3_4,
+                    ThreadLogDatabase.MIGRATION_4_5,
                 )
                 .addCallback(ThreadLogDatabaseCallback())
                 .build()

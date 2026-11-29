@@ -245,7 +245,7 @@ fun SettingsScreen(
 
             SettingsToggleRow(
                 title = "Offline-only links",
-                subtitle = "Disable background page title fetching for URLs in journal entries.",
+                subtitle = "Disable background link preview, OpenGraph metadata, and thumbnail fetching for URLs in journal entries.",
                 checked = userSettings.offlineOnlyLinks,
                 onCheckedChange = viewModel::setOfflineOnlyLinks,
             )

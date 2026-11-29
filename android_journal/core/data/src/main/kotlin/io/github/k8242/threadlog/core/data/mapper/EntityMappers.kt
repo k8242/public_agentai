@@ -193,6 +193,29 @@ internal fun BookmarkEntity.toDomain(): Bookmark =
         title = title,
         note = note,
         isCollapsed = isCollapsed,
+        description = description,
+        siteName = siteName,
+        twitterCard = twitterCard,
+        imageUrl = imageUrl,
+        cachedThumbnailPath = cachedThumbnailPath,
+        metadataFetchedAtMs = metadataFetchedAtMs,
+    )
+
+internal fun Bookmark.toEntity(): BookmarkEntity =
+    BookmarkEntity(
+        id = id,
+        entryId = entryId,
+        urlRaw = urlRaw,
+        domain = domain,
+        title = title,
+        note = note,
+        isCollapsed = isCollapsed,
+        description = description,
+        siteName = siteName,
+        twitterCard = twitterCard,
+        imageUrl = imageUrl,
+        cachedThumbnailPath = cachedThumbnailPath,
+        metadataFetchedAtMs = metadataFetchedAtMs,
     )
 
 internal fun AttachmentEntity.toDomain(): Attachment =

@@ -318,6 +318,12 @@ class DefaultBackupDataGateway @Inject constructor(
                 title = title ?: prev?.title,
                 note = prev?.note,
                 isCollapsed = prev?.isCollapsed ?: true,
+                description = prev?.description,
+                siteName = prev?.siteName,
+                twitterCard = prev?.twitterCard,
+                imageUrl = prev?.imageUrl,
+                cachedThumbnailPath = prev?.cachedThumbnailPath,
+                metadataFetchedAtMs = prev?.metadataFetchedAtMs,
             )
         }
         for (extracted in parsed.extractedUrls) {
@@ -331,6 +337,12 @@ class DefaultBackupDataGateway @Inject constructor(
                     title = prev?.title,
                     note = prev?.note,
                     isCollapsed = prev?.isCollapsed ?: true,
+                    description = prev?.description,
+                    siteName = prev?.siteName,
+                    twitterCard = prev?.twitterCard,
+                    imageUrl = prev?.imageUrl,
+                    cachedThumbnailPath = prev?.cachedThumbnailPath,
+                    metadataFetchedAtMs = prev?.metadataFetchedAtMs,
                 )
             }
         }

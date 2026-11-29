@@ -17,6 +17,7 @@ import androidx.work.workDataOf
 import com.google.common.truth.Truth.assertThat
 import io.github.k8242.threadlog.core.model.BackupCadence
 import io.github.k8242.threadlog.core.model.Bookmark
+import io.github.k8242.threadlog.core.model.LinkPreviewMetadata
 import io.github.k8242.threadlog.core.model.UserSettings
 import io.github.k8242.threadlog.core.model.WeekStart
 import io.github.k8242.threadlog.core.model.contract.BookmarkRepository
@@ -28,21 +29,29 @@ import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.SocketPolicy
+import okio.Buffer
 import org.junit.After
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.io.File
 import java.util.concurrent.TimeUnit
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class BookmarkTitleWorkerTest {
 
+    @get:Rule
+    val tempFolder = TemporaryFolder()
+
     private lateinit var context: Context
     private lateinit var server: MockWebServer
     private lateinit var fetcher: BookmarkTitleFetcher
+    private lateinit var thumbnailCache: LinkPreviewThumbnailCache
     private lateinit var bookmarkRepo: FakeBookmarkRepository
     private lateinit var settingsRepo: FakeSettingsRepository
 
@@ -56,6 +65,10 @@ class BookmarkTitleWorkerTest {
             .readTimeout(2, TimeUnit.SECONDS)
             .build()
         fetcher = BookmarkTitleFetcher(client)
+        thumbnailCache = LinkPreviewThumbnailCache(
+            cacheRootDir = tempFolder.newFolder("worker_thumb_cache"),
+            okHttpClient = client,
+        )
         bookmarkRepo = FakeBookmarkRepository()
         settingsRepo = FakeSettingsRepository()
     }
@@ -89,7 +102,14 @@ class BookmarkTitleWorkerTest {
             MockResponse()
                 .setResponseCode(200)
                 .setHeader("Content-Type", "text/html")
-                .setBody("<html><head><title>Should Not Fetch</title></head></html>"),
+                .setBody(
+                    """
+                    <html><head>
+                      <meta property="og:title" content="Should Not Fetch">
+                      <meta property="og:image" content="${server.url("/thumb.jpg")}">
+                    </head></html>
+                    """.trimIndent(),
+                ),
         )
 
         val worker = buildWorker(entryId = "entry-1")
@@ -97,11 +117,139 @@ class BookmarkTitleWorkerTest {
 
         assertThat(result).isEqualTo(ListenableWorker.Result.success())
         assertThat(server.requestCount).isEqualTo(0)
-        assertThat(bookmarkRepo.updatedTitles).isEmpty()
+        assertThat(bookmarkRepo.updatedMetadata).isEmpty()
     }
 
     @Test
-    fun `fetches and updates missing bookmark titles when online mode enabled`() = runTest {
+    fun `fetches rich OpenGraph metadata and caches thumbnail locally`() = runTest {
+        settingsRepo.setOfflineOnlyLinks(false)
+        val thumbUrl = server.url("/images/preview.jpg").toString()
+        val fakeJpeg = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xE0.toByte(), 1, 2, 3)
+
+        bookmarkRepo.bookmarksByEntry["entry-og"] = listOf(
+            Bookmark(
+                id = "bm-og",
+                entryId = "entry-og",
+                urlRaw = server.url("/article").toString(),
+                domain = "localhost",
+            ),
+        )
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setHeader("Content-Type", "text/html; charset=utf-8")
+                .setBody(
+                    """
+                    <html><head>
+                      <meta property="og:title" content="Rich Preview Title" />
+                      <meta property="og:description" content="Helpful OpenGraph summary." />
+                      <meta property="og:site_name" content="Example Blog" />
+                      <meta name="twitter:card" content="summary_large_image" />
+                      <meta property="og:image" content="/images/preview.jpg" />
+                    </head></html>
+                    """.trimIndent(),
+                ),
+        )
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setHeader("Content-Type", "image/jpeg")
+                .setBody(Buffer().write(fakeJpeg)),
+        )
+
+        val worker = buildWorker(entryId = "entry-og")
+        val result = worker.doWork()
+
+        assertThat(result).isEqualTo(ListenableWorker.Result.success())
+        assertThat(server.requestCount).isEqualTo(2)
+        val saved = bookmarkRepo.updatedMetadata["bm-og"]
+        assertThat(saved).isNotNull()
+        assertThat(saved!!.title).isEqualTo("Rich Preview Title")
+        assertThat(saved.description).isEqualTo("Helpful OpenGraph summary.")
+        assertThat(saved.siteName).isEqualTo("Example Blog")
+        assertThat(saved.twitterCard).isEqualTo("summary_large_image")
+        assertThat(saved.imageUrl).isEqualTo(thumbUrl)
+        assertThat(saved.cachedThumbnailPath).isNotNull()
+        val cachedFile = File(saved.cachedThumbnailPath!!)
+        assertThat(cachedFile.exists()).isTrue()
+        assertThat(cachedFile.readBytes()).isEqualTo(fakeJpeg)
+        assertThat(saved.fetchedAtMs).isGreaterThan(0L)
+    }
+
+    @Test
+    fun `preserves text OpenGraph metadata when thumbnail download fails`() = runTest {
+        settingsRepo.setOfflineOnlyLinks(false)
+        bookmarkRepo.bookmarksByEntry["entry-thumb-fail"] = listOf(
+            Bookmark(
+                id = "bm-tf",
+                entryId = "entry-thumb-fail",
+                urlRaw = server.url("/post").toString(),
+                domain = "localhost",
+            ),
+        )
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setHeader("Content-Type", "text/html")
+                .setBody(
+                    """
+                    <html><head>
+                      <meta property="og:title" content="Text Survives Bad Image" />
+                      <meta property="og:description" content="Description still persists." />
+                      <meta property="og:image" content="/broken.svg" />
+                    </head></html>
+                    """.trimIndent(),
+                ),
+        )
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setHeader("Content-Type", "image/svg+xml")
+                .setBody("<svg></svg>"),
+        )
+
+        val worker = buildWorker(entryId = "entry-thumb-fail")
+        val result = worker.doWork()
+
+        assertThat(result).isEqualTo(ListenableWorker.Result.success())
+        val saved = bookmarkRepo.updatedMetadata["bm-tf"]!!
+        assertThat(saved.title).isEqualTo("Text Survives Bad Image")
+        assertThat(saved.description).isEqualTo("Description still persists.")
+        assertThat(saved.imageUrl).isEqualTo(server.url("/broken.svg").toString())
+        assertThat(saved.cachedThumbnailPath).isNull()
+    }
+
+    @Test
+    fun `stamps fetchedAtMs for clean non-html responses so work is not repeatedly retried`() = runTest {
+        settingsRepo.setOfflineOnlyLinks(false)
+        bookmarkRepo.bookmarksByEntry["entry-pdf"] = listOf(
+            Bookmark(
+                id = "bm-pdf",
+                entryId = "entry-pdf",
+                urlRaw = server.url("/doc.pdf").toString(),
+                domain = "localhost",
+            ),
+        )
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setHeader("Content-Type", "application/pdf")
+                .setBody("%PDF-1.4"),
+        )
+
+        val worker = buildWorker(entryId = "entry-pdf")
+        val result = worker.doWork()
+
+        assertThat(result).isEqualTo(ListenableWorker.Result.success())
+        val saved = bookmarkRepo.updatedMetadata["bm-pdf"]
+        assertThat(saved).isNotNull()
+        assertThat(saved!!.title).isNull()
+        assertThat(saved.description).isNull()
+        assertThat(saved.fetchedAtMs).isGreaterThan(0L)
+    }
+
+    @Test
+    fun `fetches and updates multiple bookmarks when online mode enabled`() = runTest {
         settingsRepo.setOfflineOnlyLinks(false)
         bookmarkRepo.bookmarksByEntry["entry-2"] = listOf(
             Bookmark(
@@ -135,7 +283,7 @@ class BookmarkTitleWorkerTest {
 
         assertThat(result).isEqualTo(ListenableWorker.Result.success())
         assertThat(server.requestCount).isEqualTo(2)
-        assertThat(bookmarkRepo.updatedTitles).containsExactly(
+        assertThat(bookmarkRepo.updatedMetadata.mapValues { it.value.title }).containsExactly(
             "bm-1", "First Title",
             "bm-2", "Second & Final",
         )
@@ -157,12 +305,14 @@ class BookmarkTitleWorkerTest {
 
         val firstAttempt = buildWorker(entryId = "entry-3", runAttemptCount = 0)
         assertThat(firstAttempt.doWork()).isEqualTo(ListenableWorker.Result.retry())
+        assertThat(bookmarkRepo.updatedMetadata).isEmpty()
 
         val exhaustedAttempt = buildWorker(
             entryId = "entry-3",
             runAttemptCount = BookmarkTitleWorker.MAX_RETRY_ATTEMPTS,
         )
         assertThat(exhaustedAttempt.doWork()).isEqualTo(ListenableWorker.Result.success())
+        assertThat(bookmarkRepo.updatedMetadata).isEmpty()
     }
 
     @Test
@@ -198,6 +348,7 @@ class BookmarkTitleWorkerTest {
                 bookmarkRepository = bookmarkRepo,
                 settingsRepository = settingsRepo,
                 titleFetcher = fetcher,
+                thumbnailCache = thumbnailCache,
             )
         }
 
@@ -213,6 +364,7 @@ class BookmarkTitleWorkerTest {
     private class FakeBookmarkRepository : BookmarkRepository {
         val bookmarksByEntry = mutableMapOf<String, List<Bookmark>>()
         val updatedTitles = linkedMapOf<String, String>()
+        val updatedMetadata = linkedMapOf<String, LinkPreviewMetadata>()
 
         override suspend fun updateBookmarkTitle(bookmarkId: String, title: String) {
             updatedTitles[bookmarkId] = title
@@ -222,6 +374,14 @@ class BookmarkTitleWorkerTest {
 
         override suspend fun getBookmarksMissingTitle(entryId: String): List<Bookmark> =
             bookmarksByEntry[entryId].orEmpty()
+
+        override suspend fun getBookmarksNeedingMetadata(entryId: String): List<Bookmark> =
+            bookmarksByEntry[entryId].orEmpty()
+
+        override suspend fun updateBookmarkMetadata(bookmarkId: String, metadata: LinkPreviewMetadata) {
+            updatedMetadata[bookmarkId] = metadata
+            metadata.title?.trim()?.takeIf { it.isNotEmpty() }?.let { updatedTitles[bookmarkId] = it }
+        }
     }
 
     private class FakeSettingsRepository : SettingsRepository {
