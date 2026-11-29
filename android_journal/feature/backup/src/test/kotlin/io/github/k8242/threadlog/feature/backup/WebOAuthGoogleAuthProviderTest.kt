@@ -14,10 +14,13 @@ import io.github.k8242.threadlog.feature.backup.cloud.OAuthTokenStore
 import io.github.k8242.threadlog.feature.backup.cloud.StoredOAuthTokens
 import io.github.k8242.threadlog.feature.backup.cloud.WebOAuthGoogleAuthProvider
 import java.net.URLDecoder
+import java.net.UnknownHostException
 import java.security.MessageDigest
 import java.util.Base64
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
@@ -262,6 +265,72 @@ class WebOAuthGoogleAuthProviderTest {
         assertThat(parseFormBody(revokeReq.body.readUtf8())["token"]).isEqualTo("ref-to-revoke")
         assertThat(tokenStore.readTokens()).isNull()
         assertThat(provider.observeAuthState().first()).isEqualTo(GoogleAuthState.SignedOut)
+    }
+
+    @Test
+    fun tokenExchange_retriesWhenBackgroundDnsFailsAndSucceedsOnceForegrounded() = runTest {
+        val activityState = AppActivityState().apply { isInForeground = false }
+        val attempts = AtomicInteger(0)
+        val flakyClient = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                if (chain.request().url.encodedPath == "/token" && attempts.incrementAndGet() == 1) {
+                    throw UnknownHostException("Unable to resolve host \"oauth2.googleapis.com\"")
+                }
+                chain.proceed(chain.request())
+            }
+            .build()
+
+        val provider = WebOAuthGoogleAuthProvider(
+            googleOAuthConfig = object : GoogleOAuthConfig {
+                override val webClientId: String = "client-dns-retry"
+            },
+            settingsRepository = settingsRepository,
+            tokenStore = tokenStore,
+            okHttpClient = flakyClient,
+            appActivityState = activityState,
+            tokenEndpointUrl = server.url("/token").toString(),
+            userInfoEndpointUrl = server.url("/userinfo").toString(),
+            revokeEndpointUrl = server.url("/revoke").toString(),
+            authEndpointUrl = "https://accounts.google.com/o/oauth2/v2/auth",
+            clock = { currentTimeMs },
+            tokenExchangeRetryDelaysMs = listOf(20L, 20L),
+        )
+
+        val authUrl = provider.prepareWebSignInUrl().getOrThrow().toHttpUrl()
+        val state = authUrl.queryParameter("state")!!
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setBody("""{"access_token":"tok-after-fg","refresh_token":"ref-fg","expires_in":3600}"""),
+        )
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setBody("""{"email":"fg@example.com"}"""),
+        )
+
+        val exchangeJob = async(Dispatchers.IO) {
+            provider.handleRedirectUri("io.github.k8242.threadlog:/oauth2redirect?code=ok-code&state=$state")
+        }
+
+        // Wait briefly for the first attempt to fail with UnknownHostException while backgrounded,
+        // then bring the app to the foreground so the retry wakes up immediately.
+        withContext(Dispatchers.IO) {
+            while (attempts.get() < 1) {
+                delay(10L)
+            }
+            activityState.isInForeground = true
+        }
+
+        val result = exchangeJob.await()
+        assertThat(result.isSuccess).isTrue()
+        assertThat(result.getOrNull()).isEqualTo("fg@example.com")
+        assertThat(attempts.get()).isEqualTo(2)
+
+        // Return-to-app deep link with completed=1 is a clean no-op even with no pending session.
+        val completedResult = provider.handleRedirectUri("io.github.k8242.threadlog://oauth2redirect?completed=1")
+        assertThat(completedResult.isSuccess).isTrue()
+        assertThat(completedResult.getOrNull()).isEqualTo("fg@example.com")
     }
 
     private fun parseFormBody(raw: String): Map<String, String> =

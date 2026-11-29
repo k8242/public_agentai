@@ -7,6 +7,7 @@ import io.github.k8242.threadlog.core.model.UserSettings
 import io.github.k8242.threadlog.core.model.contract.GoogleAuthProvider
 import io.github.k8242.threadlog.core.model.contract.GoogleAuthState
 import io.github.k8242.threadlog.core.model.contract.SettingsRepository
+import io.github.k8242.threadlog.feature.backup.AppActivityState
 import io.github.k8242.threadlog.feature.backup.BackupOkHttpClient
 import java.io.BufferedReader
 import java.io.IOException
@@ -16,6 +17,7 @@ import java.net.ServerSocket
 import java.net.Socket
 import java.net.URI
 import java.net.URLDecoder
+import java.net.UnknownHostException
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.Base64
@@ -25,14 +27,17 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -55,6 +60,7 @@ class WebOAuthGoogleAuthProvider internal constructor(
     private val settingsRepository: SettingsRepository,
     private val tokenStore: OAuthTokenStore,
     private val okHttpClient: OkHttpClient,
+    private val appActivityState: AppActivityState = AppActivityState().apply { isInForeground = true },
     private val tokenEndpointUrl: String = DEFAULT_TOKEN_ENDPOINT,
     private val userInfoEndpointUrl: String = DEFAULT_USERINFO_ENDPOINT,
     private val revokeEndpointUrl: String = DEFAULT_REVOKE_ENDPOINT,
@@ -62,6 +68,7 @@ class WebOAuthGoogleAuthProvider internal constructor(
     private val clock: () -> Long = { System.currentTimeMillis() },
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val json: Json = DEFAULT_JSON,
+    private val tokenExchangeRetryDelaysMs: List<Long> = DEFAULT_TOKEN_EXCHANGE_RETRY_DELAYS_MS,
 ) : GoogleAuthProvider {
 
     @Inject
@@ -70,11 +77,13 @@ class WebOAuthGoogleAuthProvider internal constructor(
         settingsRepository: SettingsRepository,
         tokenStore: OAuthTokenStore,
         @BackupOkHttpClient okHttpClient: OkHttpClient,
+        appActivityState: AppActivityState,
     ) : this(
         googleOAuthConfig = googleOAuthConfig,
         settingsRepository = settingsRepository,
         tokenStore = tokenStore,
         okHttpClient = okHttpClient,
+        appActivityState = appActivityState,
         tokenEndpointUrl = DEFAULT_TOKEN_ENDPOINT,
         userInfoEndpointUrl = DEFAULT_USERINFO_ENDPOINT,
         revokeEndpointUrl = DEFAULT_REVOKE_ENDPOINT,
@@ -82,6 +91,7 @@ class WebOAuthGoogleAuthProvider internal constructor(
         clock = { System.currentTimeMillis() },
         ioDispatcher = Dispatchers.IO,
         json = DEFAULT_JSON,
+        tokenExchangeRetryDelaysMs = DEFAULT_TOKEN_EXCHANGE_RETRY_DELAYS_MS,
     )
 
     private val secureRandom = SecureRandom()
@@ -468,13 +478,7 @@ class WebOAuthGoogleAuthProvider internal constructor(
             .post(formBuilder.build())
             .build()
 
-        val tokenDto = okHttpClient.newCall(request).execute().use { response ->
-            val body = response.body?.string().orEmpty()
-            if (!response.isSuccessful) {
-                throw IOException("OAuth code exchange failed (${response.code}): ${body.take(300)}")
-            }
-            json.decodeFromString<TokenResponseDto>(body)
-        }
+        val tokenDto = executeTokenExchangeWithRetry(request)
 
         if (tokenDto.accessToken.isBlank()) {
             throw IOException("OAuth code exchange returned an empty access token.")
@@ -497,6 +501,53 @@ class WebOAuthGoogleAuthProvider internal constructor(
         bumpTokenStateRevision()
         email
     }
+
+    private suspend fun executeTokenExchangeWithRetry(request: Request): TokenResponseDto {
+        var lastError: IOException? = null
+        val totalAttempts = tokenExchangeRetryDelaysMs.size + 1
+        for (attempt in 0 until totalAttempts) {
+            try {
+                return okHttpClient.newCall(request).execute().use { response ->
+                    val body = response.body?.string().orEmpty()
+                    if (!response.isSuccessful) {
+                        throw HttpStatusException(
+                            "OAuth code exchange failed (${response.code}): ${body.take(300)}",
+                        )
+                    }
+                    json.decodeFromString<TokenResponseDto>(body)
+                }
+            } catch (httpErr: HttpStatusException) {
+                // Non-2xx HTTP response from Google should not be retried with the same one-time code.
+                throw IOException(httpErr.message, httpErr)
+            } catch (ioErr: IOException) {
+                lastError = ioErr
+                if (attempt >= tokenExchangeRetryDelaysMs.size) break
+                val delayMs = tokenExchangeRetryDelaysMs[attempt]
+                if (!appActivityState.isInForeground) {
+                    // Android 14/15/16 may freeze background DNS while Custom Tabs is in foreground;
+                    // wake immediately once MainActivity returns to the foreground.
+                    val resumed = withTimeoutOrNull(maxOf(delayMs, FOREGROUND_WAIT_TIMEOUT_MS)) {
+                        appActivityState.isInForegroundFlow.first { it }
+                    }
+                    if (resumed == true) {
+                        delay(FOREGROUND_SETTLE_DELAY_MS)
+                    }
+                } else {
+                    delay(delayMs)
+                }
+            }
+        }
+        val finalErr = lastError ?: IOException("OAuth code exchange failed.")
+        if (finalErr is UnknownHostException) {
+            throw IOException(
+                "Unable to resolve oauth2.googleapis.com. Check network access or allow Background Data for ThreadLog and try again.",
+                finalErr,
+            )
+        }
+        throw finalErr
+    }
+
+    private class HttpStatusException(message: String) : Exception(message)
 
     private fun fetchUserInfoEmail(accessToken: String): String? = runCatching {
         val request = Request.Builder()
@@ -701,6 +752,9 @@ class WebOAuthGoogleAuthProvider internal constructor(
         private const val DEFAULT_EXPIRES_IN_SECONDS = 3600L
         private const val PKCE_VERIFIER_BYTES = 32 // 43 URL-safe Base64 chars
         private const val STATE_BYTES = 24
+        private const val FOREGROUND_WAIT_TIMEOUT_MS = 15_000L
+        private const val FOREGROUND_SETTLE_DELAY_MS = 150L
+        private val DEFAULT_TOKEN_EXCHANGE_RETRY_DELAYS_MS = listOf(350L, 600L, 1_000L, 1_500L, 2_000L)
 
         private val DEFAULT_JSON = Json {
             ignoreUnknownKeys = true
