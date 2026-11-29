@@ -39,4 +39,10 @@ sealed interface ThreadLogRoute {
 
     @Serializable
     data object Settings : ThreadLogRoute
+
+    @Serializable
+    data object Companion : ThreadLogRoute
+
+    // Named companion prevents kotlinx.serialization from synthesizing a conflicting `Companion`.
+    companion object RouteCompanion
 }

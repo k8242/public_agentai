@@ -13,6 +13,9 @@ import io.github.k8242.threadlog.core.data.local.entity.AttachmentEntity
 @Dao
 interface AttachmentDao {
 
+    @Query("SELECT * FROM attachments WHERE id = :attachmentId LIMIT 1")
+    suspend fun getById(attachmentId: String): AttachmentEntity?
+
     @Query("SELECT * FROM attachments WHERE entry_id = :entryId ORDER BY id ASC")
     suspend fun getForEntry(entryId: String): List<AttachmentEntity>
 

@@ -20,6 +20,9 @@ class DefaultBookmarkRepository @Inject constructor(
     private val hydrator: EntryHydrator,
 ) : BookmarkRepository {
 
+    override suspend fun getBookmarkById(bookmarkId: String): Bookmark? =
+        bookmarkDao.getById(bookmarkId)?.toDomain()
+
     override suspend fun updateBookmarkTitle(bookmarkId: String, title: String) {
         database.inWriteTransaction {
             val existing = bookmarkDao.getById(bookmarkId) ?: return@inWriteTransaction

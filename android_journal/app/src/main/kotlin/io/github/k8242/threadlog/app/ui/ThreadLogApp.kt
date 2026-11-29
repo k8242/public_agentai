@@ -39,6 +39,7 @@ import io.github.k8242.threadlog.core.model.navigation.ThreadLogRoute
 import io.github.k8242.threadlog.feature.autotag.ui.AutoTagReviewScreen
 import io.github.k8242.threadlog.feature.backup.ui.BackupScreen
 import io.github.k8242.threadlog.feature.chat.ui.ChatScreen
+import io.github.k8242.threadlog.feature.companion.ui.CompanionScreen
 import io.github.k8242.threadlog.feature.search.context.ContextWindowScreen
 import io.github.k8242.threadlog.feature.search.ui.SearchScreen
 import io.github.k8242.threadlog.feature.views.calendar.CalendarScreen
@@ -165,6 +166,11 @@ fun ThreadLogApp(
                     closeDrawer()
                     navController.navigate(ThreadLogRoute.Settings)
                 },
+                isCompanionActive = currentDestination?.hasRoute<ThreadLogRoute.Companion>() == true,
+                onOpenCompanion = {
+                    closeDrawer()
+                    navigateToTab(ThreadLogRoute.Companion)
+                },
                 onSelectColorScheme = drawerViewModel::setColorScheme,
                 onCycleThemeMode = drawerViewModel::cycleThemeMode,
                 onSelectTagSortOrder = drawerViewModel::setTagSortOrder,
@@ -257,6 +263,10 @@ fun ThreadLogApp(
 
             composable<ThreadLogRoute.Backup> {
                 BackupScreen(onOpenDrawer = ::openDrawer)
+            }
+
+            composable<ThreadLogRoute.Companion> {
+                CompanionScreen(onOpenDrawer = ::openDrawer)
             }
 
             composable<ThreadLogRoute.AutoTagReview> {

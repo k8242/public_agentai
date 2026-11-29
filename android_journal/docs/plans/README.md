@@ -23,4 +23,5 @@ Plans are organized by type using `YYYY-MM-DD-<short-slug>.md`:
 | 2026-11-24 | Batch (Fixes + Features) | [History Navigation Fixes, Priorities, Archive, Yellow Highlight, Media Editing & Chat Polish](batches/2026-11-24-history-scroll-priorities-archive-polish.md) | Implemented | `665cbd7` |
 | 2026-11-24 | Feature | [Adaptive Yarn, Pencil & Highlighter App Logo](features/2026-11-24-threadlog-app-logo.md) | Implemented | `9be4c4f` |
 | 2026-11-24 | Feature | [Fast Tagging, Shift+Enter, Tag Sort/Colors, All Notes Filters, Multi-Select, Sub-Tag Tabs & TODO↔Tag Cross-Filtering](features/2026-11-24-fast-tagging-multiselect-subtabs.md) | Implemented | `a4cbd9a` |
-| 2026-11-28 | Feature | [Rich OpenGraph Metadata & Cached External Link Preview Thumbnails](features/2026-11-28-opengraph-link-previews.md) | Implemented | *(this commit)* |
+| 2026-11-28 | Feature | [Rich OpenGraph Metadata & Cached External Link Preview Thumbnails](features/2026-11-28-opengraph-link-previews.md) | Implemented | `53a2c91` |
+| 2026-11-28 | Feature | [Companion Web Client (Stages 1 & 3) & Client-Side Web OAuth Google Sheets/Drive Sync (Stage 2)](features/2026-11-28-companion-web-and-cloud-sync-roadmap.md) | Stage 1 Implemented; Stages 2–3 Planned | *(this commit)* |

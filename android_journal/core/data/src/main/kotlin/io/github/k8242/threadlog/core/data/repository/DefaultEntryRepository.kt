@@ -24,6 +24,7 @@ import io.github.k8242.threadlog.core.data.mapper.EntryContentHasher
 import io.github.k8242.threadlog.core.data.mapper.ReactionsJsonCodec
 import io.github.k8242.threadlog.core.data.mapper.TagPathNormalizer
 import io.github.k8242.threadlog.core.data.mapper.toDomain
+import io.github.k8242.threadlog.core.model.Attachment
 import io.github.k8242.threadlog.core.model.CalendarDayCount
 import io.github.k8242.threadlog.core.model.ChatFeedFilter
 import io.github.k8242.threadlog.core.model.CompactEntrySummary
@@ -51,6 +52,7 @@ import io.github.k8242.threadlog.core.parser.UuidV7
 import java.time.ZoneId
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CompletableDeferred
@@ -81,6 +83,8 @@ class DefaultEntryRepository @Inject constructor(
     private val messageParser: MessageParser,
     private val dateWeekCalculator: DateWeekCalculator,
 ) : EntryRepository {
+
+    private val dataVersionCounter = AtomicLong(0L)
 
     override fun observePagedEntries(): Flow<PagingData<EntryWithDetails>> =
         observePagedEntries(filter = ChatFeedFilter.All(), includeHiddenPlaceholders = false)
@@ -188,6 +192,114 @@ class DefaultEntryRepository @Inject constructor(
         database.inReadTransaction {
             entryDao.getById(entryId)?.let { hydrator.hydrateEntry(it) }
         }
+
+    override suspend fun getEntriesPage(
+        filter: ChatFeedFilter,
+        includeHiddenPlaceholders: Boolean,
+        limit: Int,
+        offset: Int,
+    ): List<EntryWithDetails> {
+        val safeLimit = limit.coerceIn(1, MAX_ENTRIES_PAGE_LIMIT)
+        val safeOffset = offset.coerceAtLeast(0)
+        return database.inReadTransaction {
+            val entities = when (filter) {
+                is ChatFeedFilter.All -> entryDao.listEntriesAll(
+                    includeHiddenPlaceholders = includeHiddenPlaceholders,
+                    untaggedOnly = filter.untaggedOnly,
+                    hideTodos = filter.hideTodos,
+                    limit = safeLimit,
+                    offset = safeOffset,
+                )
+
+                is ChatFeedFilter.Todos -> {
+                    val priority = filter.priorityFilter?.name
+                    val (exactTagPath, subtreeLike) = normalizeTagPrefixFilter(filter.tagFullPath)
+                    when (filter.sortOrder) {
+                        TodoSortOrder.NEWEST -> entryDao.listEntriesTodosByNewest(
+                            todoMode = filter.mode.name,
+                            priorityFilter = priority,
+                            exactTagPath = exactTagPath,
+                            subtreeLikePattern = subtreeLike,
+                            limit = safeLimit,
+                            offset = safeOffset,
+                        )
+
+                        TodoSortOrder.PRIORITY -> entryDao.listEntriesTodosByPriority(
+                            todoMode = filter.mode.name,
+                            priorityFilter = priority,
+                            exactTagPath = exactTagPath,
+                            subtreeLikePattern = subtreeLike,
+                            limit = safeLimit,
+                            offset = safeOffset,
+                        )
+                    }
+                }
+
+                is ChatFeedFilter.TagSubtree -> {
+                    val (exactTagPath, subtreeLike) = normalizeTagPrefixFilter(filter.effectiveFullPath)
+                    val todoMode = filter.todoFilterMode
+                    if (todoMode != null) {
+                        val priority = filter.priorityFilter?.name
+                        when (filter.todoSortOrder) {
+                            TodoSortOrder.NEWEST -> entryDao.listEntriesTodosByNewest(
+                                todoMode = todoMode.name,
+                                priorityFilter = priority,
+                                exactTagPath = exactTagPath,
+                                subtreeLikePattern = subtreeLike,
+                                limit = safeLimit,
+                                offset = safeOffset,
+                            )
+
+                            TodoSortOrder.PRIORITY -> entryDao.listEntriesTodosByPriority(
+                                todoMode = todoMode.name,
+                                priorityFilter = priority,
+                                exactTagPath = exactTagPath,
+                                subtreeLikePattern = subtreeLike,
+                                limit = safeLimit,
+                                offset = safeOffset,
+                            )
+                        }
+                    } else if (exactTagPath == null || subtreeLike == null) {
+                        entryDao.listEntriesAll(
+                            includeHiddenPlaceholders = false,
+                            untaggedOnly = false,
+                            hideTodos = false,
+                            limit = safeLimit,
+                            offset = safeOffset,
+                        )
+                    } else {
+                        entryDao.listEntriesForTagSubtree(
+                            exactTagPath = exactTagPath,
+                            subtreeLikePattern = subtreeLike,
+                            limit = safeLimit,
+                            offset = safeOffset,
+                        )
+                    }
+                }
+
+                ChatFeedFilter.Archived -> entryDao.listEntriesArchived(
+                    limit = safeLimit,
+                    offset = safeOffset,
+                )
+            }
+            hydrator.hydrateEntries(entities)
+        }
+    }
+
+    override fun observeDataVersion(): Flow<Long> =
+        database.invalidationTracker.createFlow(
+            "entries",
+            "tags",
+            "entry_tags",
+            "bookmarks",
+            "attachments",
+            emitInitialState = false,
+        ).map {
+            dataVersionCounter.incrementAndGet()
+        }
+
+    override suspend fun getAttachmentById(attachmentId: String): Attachment? =
+        attachmentDao.getById(attachmentId)?.toDomain()
 
     override suspend fun createEntry(
         bodyRaw: String,
@@ -1229,5 +1341,6 @@ class DefaultEntryRepository @Inject constructor(
         const val DEFAULT_PAGE_SIZE = 30
         const val JUMP_THRESHOLD = 60
         const val MAX_PAGING_SIZE = 300
+        const val MAX_ENTRIES_PAGE_LIMIT = 200
     }
 }

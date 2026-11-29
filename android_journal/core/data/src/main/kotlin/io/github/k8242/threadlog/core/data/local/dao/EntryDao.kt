@@ -220,6 +220,147 @@ interface EntryDao {
     )
     fun pagingSourceArchived(): PagingSource<Int, EntryEntity>
 
+    // ---- Paginated list feed queries (mirroring Paging 3 feed queries) ----
+
+    @Query(
+        """
+        SELECT e.* FROM entries e
+        WHERE e.deleted_at_ms IS NULL
+          AND e.archived_at_ms IS NULL
+          AND (:includeHiddenPlaceholders = 1 OR $NOT_HIDDEN_PLACEHOLDER_E)
+          AND (:untaggedOnly = 0 OR NOT EXISTS (
+              SELECT 1 FROM entry_tags et
+              WHERE et.entry_id = e.id
+                AND et.state IN ('USER', 'AUTO_PROMOTED')
+          ))
+          AND (:hideTodos = 0 OR e.task_status = 'NONE')
+        ORDER BY e.created_at_ms DESC, e.id DESC
+        LIMIT :limit OFFSET :offset
+        """,
+    )
+    suspend fun listEntriesAll(
+        includeHiddenPlaceholders: Boolean,
+        untaggedOnly: Boolean,
+        hideTodos: Boolean,
+        limit: Int,
+        offset: Int,
+    ): List<EntryEntity>
+
+    @Query(
+        """
+        SELECT e.* FROM entries e
+        WHERE e.deleted_at_ms IS NULL
+          AND e.archived_at_ms IS NULL
+          AND $NOT_HIDDEN_PLACEHOLDER_E
+          AND (
+              (:todoMode = 'OPEN' AND e.task_status = 'TODO')
+              OR (:todoMode = 'DONE' AND e.task_status = 'DONE')
+              OR (:todoMode = 'ALL' AND e.task_status IN ('TODO', 'DONE'))
+          )
+          AND (:priorityFilter IS NULL OR e.task_priority = :priorityFilter)
+          AND (:exactTagPath IS NULL OR EXISTS (
+              SELECT 1
+              FROM entry_tags et
+              INNER JOIN tags t ON t.id = et.tag_id
+              WHERE et.entry_id = e.id
+                AND et.state IN ('USER', 'AUTO_PROMOTED')
+                AND (
+                    LOWER(t.full_path) = LOWER(:exactTagPath)
+                    OR LOWER(t.full_path) LIKE LOWER(:subtreeLikePattern) ESCAPE '\'
+                )
+          ))
+        ORDER BY e.created_at_ms DESC, e.id DESC
+        LIMIT :limit OFFSET :offset
+        """,
+    )
+    suspend fun listEntriesTodosByNewest(
+        todoMode: String,
+        priorityFilter: String?,
+        exactTagPath: String?,
+        subtreeLikePattern: String?,
+        limit: Int,
+        offset: Int,
+    ): List<EntryEntity>
+
+    @Query(
+        """
+        SELECT e.* FROM entries e
+        WHERE e.deleted_at_ms IS NULL
+          AND e.archived_at_ms IS NULL
+          AND $NOT_HIDDEN_PLACEHOLDER_E
+          AND (
+              (:todoMode = 'OPEN' AND e.task_status = 'TODO')
+              OR (:todoMode = 'DONE' AND e.task_status = 'DONE')
+              OR (:todoMode = 'ALL' AND e.task_status IN ('TODO', 'DONE'))
+          )
+          AND (:priorityFilter IS NULL OR e.task_priority = :priorityFilter)
+          AND (:exactTagPath IS NULL OR EXISTS (
+              SELECT 1
+              FROM entry_tags et
+              INNER JOIN tags t ON t.id = et.tag_id
+              WHERE et.entry_id = e.id
+                AND et.state IN ('USER', 'AUTO_PROMOTED')
+                AND (
+                    LOWER(t.full_path) = LOWER(:exactTagPath)
+                    OR LOWER(t.full_path) LIKE LOWER(:subtreeLikePattern) ESCAPE '\'
+                )
+          ))
+        ORDER BY $PRIORITY_RANK_E DESC, e.created_at_ms DESC, e.id DESC
+        LIMIT :limit OFFSET :offset
+        """,
+    )
+    suspend fun listEntriesTodosByPriority(
+        todoMode: String,
+        priorityFilter: String?,
+        exactTagPath: String?,
+        subtreeLikePattern: String?,
+        limit: Int,
+        offset: Int,
+    ): List<EntryEntity>
+
+    @Query(
+        """
+        SELECT e.* FROM entries e
+        WHERE e.deleted_at_ms IS NULL
+          AND e.archived_at_ms IS NULL
+          AND $NOT_HIDDEN_PLACEHOLDER_E
+          AND EXISTS (
+              SELECT 1
+              FROM entry_tags et
+              INNER JOIN tags t ON t.id = et.tag_id
+              WHERE et.entry_id = e.id
+                AND et.state IN ('USER', 'AUTO_PROMOTED')
+                AND (
+                    LOWER(t.full_path) = LOWER(:exactTagPath)
+                    OR LOWER(t.full_path) LIKE LOWER(:subtreeLikePattern) ESCAPE '\'
+                )
+          )
+        ORDER BY e.created_at_ms DESC, e.id DESC
+        LIMIT :limit OFFSET :offset
+        """,
+    )
+    suspend fun listEntriesForTagSubtree(
+        exactTagPath: String,
+        subtreeLikePattern: String,
+        limit: Int,
+        offset: Int,
+    ): List<EntryEntity>
+
+    @Query(
+        """
+        SELECT e.* FROM entries e
+        WHERE e.deleted_at_ms IS NULL
+          AND e.archived_at_ms IS NOT NULL
+          AND $NOT_HIDDEN_PLACEHOLDER_E
+        ORDER BY e.created_at_ms DESC, e.id DESC
+        LIMIT :limit OFFSET :offset
+        """,
+    )
+    suspend fun listEntriesArchived(
+        limit: Int,
+        offset: Int,
+    ): List<EntryEntity>
+
     // ---- Exact offset lookup queries (matching feed sort orders) ----
 
     @Query(

@@ -15,7 +15,7 @@ class ModelSerializationTest {
     private val encodeDefaultsJson = Json { encodeDefaults = true }
 
     @Test
-    fun threadLogRoute_concreteRoundTrip_allEightVariants() {
+    fun threadLogRoute_concreteRoundTrip_allNineVariants() {
         for (json in listOf(defaultJson, encodeDefaultsJson)) {
             val chatDefault = ThreadLogRoute.Chat()
             assertThat(json.decodeFromString<ThreadLogRoute.Chat>(json.encodeToString(chatDefault)))
@@ -70,11 +70,17 @@ class ModelSerializationTest {
                     json.encodeToString(ThreadLogRoute.Settings),
                 ),
             ).isSameInstanceAs(ThreadLogRoute.Settings)
+
+            assertThat(
+                json.decodeFromString<ThreadLogRoute.Companion>(
+                    json.encodeToString(ThreadLogRoute.Companion),
+                ),
+            ).isSameInstanceAs(ThreadLogRoute.Companion)
         }
     }
 
     @Test
-    fun threadLogRoute_polymorphicRoundTrip_allEightVariants() {
+    fun threadLogRoute_polymorphicRoundTrip_allNineVariants() {
         val allRoutes: List<ThreadLogRoute> = listOf(
             ThreadLogRoute.Chat(jumpToEntryId = "e1", jumpToLocalDate = "2026-11-19"),
             ThreadLogRoute.CompactWeekly,
@@ -84,6 +90,7 @@ class ModelSerializationTest {
             ThreadLogRoute.Backup,
             ThreadLogRoute.AutoTagReview,
             ThreadLogRoute.Settings,
+            ThreadLogRoute.Companion,
         )
 
         for (route in allRoutes) {

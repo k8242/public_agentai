@@ -5,6 +5,7 @@ package io.github.k8242.threadlog.core.model.contract
 
 import androidx.paging.PagingData
 import io.github.k8242.threadlog.core.model.AppColorScheme
+import io.github.k8242.threadlog.core.model.Attachment
 import io.github.k8242.threadlog.core.model.AutoTagRule
 import io.github.k8242.threadlog.core.model.BackupCadence
 import io.github.k8242.threadlog.core.model.Bookmark
@@ -140,6 +141,14 @@ interface EntryRepository {
     fun observeEntriesWithPendingAutoTags(): Flow<List<EntryWithDetails>>
     fun observeDrawerOverview(): Flow<DrawerOverviewSummary> = flowOf(DrawerOverviewSummary())
     fun observeDrawerTagSummaries(): Flow<List<DrawerTagSummary>> = flowOf(emptyList())
+    suspend fun getEntriesPage(
+        filter: ChatFeedFilter = ChatFeedFilter.All(),
+        includeHiddenPlaceholders: Boolean = false,
+        limit: Int = 60,
+        offset: Int = 0,
+    ): List<EntryWithDetails> = emptyList()
+    fun observeDataVersion(): Flow<Long> = flowOf(0L)
+    suspend fun getAttachmentById(attachmentId: String): Attachment? = null
 }
 
 interface TagRepository {
@@ -158,6 +167,7 @@ interface TagRepository {
 }
 
 interface BookmarkRepository {
+    suspend fun getBookmarkById(bookmarkId: String): Bookmark? = null
     suspend fun updateBookmarkTitle(bookmarkId: String, title: String)
     suspend fun setCollapsed(bookmarkId: String, collapsed: Boolean)
     suspend fun getBookmarksMissingTitle(entryId: String): List<Bookmark>

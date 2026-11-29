@@ -119,6 +119,7 @@ dependencies {
     implementation(project(":feature:views"))
     implementation(project(":feature:search"))
     implementation(project(":feature:backup"))
+    implementation(project(":feature:companion"))
 
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.compose)

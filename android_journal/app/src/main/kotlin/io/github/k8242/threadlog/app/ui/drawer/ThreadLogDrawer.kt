@@ -59,6 +59,7 @@ import androidx.compose.material.icons.outlined.Tag
 import androidx.compose.material.icons.outlined.ViewAgenda
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
+import androidx.compose.material.icons.outlined.Wifi
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
@@ -132,6 +133,8 @@ fun ThreadLogDrawerSheet(
     onDeleteTag: (DrawerTagSummary) -> Unit = {},
     onSelectTagSortOrder: (TagSortOrder) -> Unit = {},
     onUpdateTagColor: (tagId: String, colorToken: String) -> Unit = { _, _ -> },
+    isCompanionActive: Boolean = false,
+    onOpenCompanion: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     var sortMenuExpanded by remember { mutableStateOf(false) }
@@ -522,7 +525,56 @@ fun ThreadLogDrawerSheet(
 
             HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant)
 
-            // 5. Compact Color Scheme & Light/Dark Quick Switcher Footer
+            // 5. Wi-Fi Companion quick navigation row
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(
+                        if (isCompanionActive) {
+                            MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f)
+                        } else {
+                            Color.Transparent
+                        },
+                    )
+                    .clickable(onClick = onOpenCompanion)
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Wifi,
+                    contentDescription = null,
+                    tint = if (isCompanionActive) {
+                        MaterialTheme.colorScheme.onSecondaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.primary
+                    },
+                    modifier = Modifier.size(20.dp),
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Wi-Fi Companion",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = if (isCompanionActive) FontWeight.Bold else FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = "Open notes in desktop browser",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+
+            HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant)
+
+            // 6. Compact Color Scheme & Light/Dark Quick Switcher Footer
             DrawerThemeFooter(
                 selectedScheme = uiState.colorScheme,
                 themeMode = uiState.themeMode,

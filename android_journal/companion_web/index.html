@@ -1,0 +1,392 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="light dark">
+  <title>ThreadLog Companion</title>
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <!-- Top Header (Normal Mode) -->
+    <header id="normal-header" class="top-header">
+      <div class="header-left">
+        <button id="sidebar-toggle-btn" class="icon-btn" type="button" aria-label="Toggle sidebar" title="Toggle sidebar">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+            <line x1="3" y1="6" x2="21" y2="6"></line>
+            <line x1="3" y1="12" x2="21" y2="12"></line>
+            <line x1="3" y1="18" x2="21" y2="18"></line>
+          </svg>
+        </button>
+        <div class="brand-lockup">
+          <span class="brand-icon" aria-hidden="true">
+            <svg viewBox="0 0 28 28" width="24" height="24" fill="none">
+              <rect x="2" y="2" width="24" height="24" rx="7" fill="currentColor" opacity="0.14"></rect>
+              <path d="M8 9.5h12M8 14h8.5M8 18.5h5.5" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"></path>
+              <circle cx="19.5" cy="18.5" r="2.2" fill="currentColor"></circle>
+            </svg>
+          </span>
+          <div class="header-title-group">
+            <h1 id="view-title" class="view-title">All Notes</h1>
+            <span id="view-subtitle" class="view-subtitle">ThreadLog Companion</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="header-center">
+        <div class="search-box">
+          <svg class="search-icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+            <circle cx="11" cy="11" r="7"></circle>
+            <line x1="20" y1="20" x2="16.65" y2="16.65"></line>
+          </svg>
+          <input
+            id="global-search-input"
+            type="search"
+            placeholder="Search notes, links, tags..."
+            autocomplete="off"
+            aria-label="Search notes"
+          >
+          <button id="global-search-clear" class="search-clear-btn hidden" type="button" aria-label="Clear search">&times;</button>
+        </div>
+      </div>
+
+      <div class="header-right">
+        <span id="sse-status-pill" class="status-pill status-disconnected" title="Real-time sync status">
+          <span class="status-dot"></span>
+          <span id="sse-status-label">Offline</span>
+        </span>
+        <button id="theme-toggle-btn" class="icon-btn" type="button" aria-label="Toggle light/dark theme" title="Toggle light/dark theme">
+          <svg id="theme-icon-sun" class="hidden" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+            <circle cx="12" cy="12" r="4"></circle>
+            <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"></path>
+          </svg>
+          <svg id="theme-icon-moon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+            <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>
+          </svg>
+        </button>
+        <button id="disconnect-btn" class="btn btn-ghost btn-sm" type="button" title="Disconnect session">Disconnect</button>
+      </div>
+    </header>
+
+    <!-- Multi-Select Contextual Top Header -->
+    <header id="selection-header" class="top-header selection-header hidden" aria-label="Selection actions">
+      <div class="header-left">
+        <button id="selection-close-btn" class="icon-btn" type="button" aria-label="Exit selection mode" title="Clear selection">&times;</button>
+        <span id="selection-count-label" class="selection-count">0 selected</span>
+      </div>
+      <div class="header-right">
+        <button id="selection-select-visible-btn" class="btn btn-ghost btn-sm" type="button">Select visible</button>
+        <button id="selection-copy-top-btn" class="btn btn-primary btn-sm" type="button">Copy</button>
+      </div>
+    </header>
+
+    <!-- Workspace Split: Sidebar + Main Chat Column -->
+    <div class="workspace-body">
+      <div id="sidebar-backdrop" class="sidebar-backdrop hidden"></div>
+
+      <aside id="sidebar" class="sidebar" aria-label="Navigation and tags">
+        <nav class="nav-section">
+          <button class="nav-item active" data-nav="all" type="button">
+            <span class="nav-item-label">
+              <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+                <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path>
+              </svg>
+              <span>All Notes</span>
+            </span>
+            <span id="nav-count-all" class="nav-badge">0</span>
+          </button>
+
+          <button class="nav-item" data-nav="todos" type="button">
+            <span class="nav-item-label">
+              <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+                <polyline points="9 11 12 14 22 4"></polyline>
+                <path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"></path>
+              </svg>
+              <span>TODOs</span>
+            </span>
+            <span id="nav-count-todos" class="nav-badge badge-accent">0</span>
+          </button>
+
+          <button class="nav-item" data-nav="archived" type="button">
+            <span class="nav-item-label">
+              <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+                <polyline points="21 8 21 21 3 21 3 8"></polyline>
+                <rect x="1" y="3" width="22" height="5"></rect>
+                <line x1="10" y1="12" x2="14" y2="12"></line>
+              </svg>
+              <span>Archived</span>
+            </span>
+            <span id="nav-count-archived" class="nav-badge">0</span>
+          </button>
+        </nav>
+
+        <div class="sidebar-divider"></div>
+
+        <div class="tags-section">
+          <div class="tags-section-header">
+            <span class="section-label">Tags</span>
+            <button id="toggle-new-tag-btn" class="btn-inline" type="button" title="Create new tag">+ New tag</button>
+          </div>
+
+          <form id="new-tag-form" class="new-tag-form hidden">
+            <input
+              id="new-tag-input"
+              type="text"
+              placeholder="e.g. projects/threadlog"
+              autocomplete="off"
+              aria-label="New tag path"
+            >
+            <button class="btn btn-primary btn-xs" type="submit">Add</button>
+          </form>
+
+          <div class="tags-controls">
+            <input
+              id="tag-search-input"
+              class="tag-search-input"
+              type="search"
+              placeholder="Filter tags..."
+              autocomplete="off"
+              aria-label="Filter tags"
+            >
+            <select id="tag-sort-select" class="tag-sort-select" aria-label="Sort tags">
+              <option value="RECENT">Recent</option>
+              <option value="NAME_ASC">A–Z</option>
+              <option value="MOST_USED">Most used</option>
+              <option value="COLOR">Color</option>
+            </select>
+          </div>
+
+          <div id="sidebar-tag-list" class="sidebar-tag-list" role="list"></div>
+        </div>
+      </aside>
+
+      <!-- Main Column -->
+      <main class="main-column">
+        <!-- Context-sensitive Filter Strip -->
+        <div id="filter-strip" class="filter-strip"></div>
+
+        <!-- Scrollable Chat Feed -->
+        <section id="feed-scroll" class="feed-scroll" aria-label="Notes feed">
+          <div class="feed-inner">
+            <div id="load-older-wrap" class="load-older-wrap hidden">
+              <button id="load-older-btn" class="btn btn-secondary btn-sm" type="button">Load older notes</button>
+            </div>
+            <div id="feed-list" class="feed-list"></div>
+            <div id="feed-empty" class="feed-empty hidden">
+              <div class="empty-icon" aria-hidden="true">📝</div>
+              <p id="feed-empty-title" class="empty-title">No notes yet</p>
+              <p id="feed-empty-subtitle" class="empty-subtitle">Write a note below and press Shift+Enter to send.</p>
+            </div>
+          </div>
+        </section>
+
+        <!-- Multi-Select Bottom Batch Bar -->
+        <div id="batch-action-bar" class="batch-action-bar hidden" role="toolbar" aria-label="Batch actions">
+          <button id="batch-copy-btn" class="batch-btn" type="button" title="Copy selected chronologically">
+            <span>Copy</span>
+          </button>
+          <button id="batch-tags-btn" class="batch-btn" type="button" title="Add or remove tags">
+            <span>Tags</span>
+          </button>
+          <button id="batch-todo-btn" class="batch-btn" type="button" title="Set TODO status or priority">
+            <span>TODO / Priority</span>
+          </button>
+          <button id="batch-highlight-btn" class="batch-btn" type="button" title="Toggle highlight">
+            <span>Highlight</span>
+          </button>
+          <button id="batch-archive-btn" class="batch-btn" type="button" title="Archive or unarchive">
+            <span id="batch-archive-label">Archive</span>
+          </button>
+          <button id="batch-delete-btn" class="batch-btn batch-btn-danger" type="button" title="Delete selected">
+            <span>Delete</span>
+          </button>
+        </div>
+
+        <!-- Composer Bar -->
+        <section id="composer-bar" class="composer-bar" aria-label="Message composer">
+          <!-- Reply / Edit Banner -->
+          <div id="composer-context-banner" class="composer-context-banner hidden">
+            <div class="composer-context-body">
+              <span id="composer-context-kind" class="composer-context-kind">Replying</span>
+              <span id="composer-context-text" class="composer-context-text"></span>
+            </div>
+            <button id="composer-context-cancel" class="icon-btn-sm" type="button" aria-label="Cancel">&times;</button>
+          </div>
+
+          <!-- Staged Attachments Preview -->
+          <div id="composer-attachments" class="composer-attachments hidden"></div>
+
+          <!-- Optional Backdate Picker Row -->
+          <div id="composer-backdate-row" class="composer-backdate-row hidden">
+            <label for="composer-backdate-input" class="backdate-label">Backdate timestamp:</label>
+            <input id="composer-backdate-input" type="datetime-local" class="backdate-input">
+            <button id="composer-backdate-clear" class="btn-inline" type="button">Reset to now</button>
+          </div>
+
+          <!-- Attached Tag Chips + Toolbar -->
+          <div class="composer-meta-row">
+            <div id="composer-tags" class="composer-tags"></div>
+            <button id="composer-add-tag-btn" class="pill-btn" type="button" title="Attach tags">+ Tag</button>
+
+            <div class="composer-toggles">
+              <button id="composer-todo-btn" class="pill-btn" type="button" aria-pressed="false" title="Mark as TODO">
+                <span>☐ TODO</span>
+              </button>
+              <select id="composer-priority-select" class="mini-select hidden" aria-label="TODO priority">
+                <option value="NONE">Priority: None</option>
+                <option value="LOW">Priority: Low</option>
+                <option value="MEDIUM">Priority: Med</option>
+                <option value="HIGH">Priority: High</option>
+              </select>
+              <button id="composer-highlight-btn" class="pill-btn" type="button" aria-pressed="false" title="Highlight note">
+                <span>★ Highlight</span>
+              </button>
+              <label class="pill-btn file-upload-pill" title="Upload image">
+                <input id="composer-file-input" type="file" accept="image/jpeg,image/png,image/webp" multiple hidden>
+                <span>🖼 Image</span>
+              </label>
+              <button id="composer-backdate-btn" class="pill-btn" type="button" aria-pressed="false" title="Set custom date/time">
+                <span>🕒 Backdate</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- Input Row -->
+          <div class="composer-input-row">
+            <textarea
+              id="composer-textarea"
+              rows="1"
+              placeholder="Write a note... (*bold*, _italic_, ~strike~, `code`, #tags). Shift+Enter to send."
+              aria-label="Note message"
+            ></textarea>
+            <button id="composer-send-btn" class="btn btn-primary composer-send-btn" type="button" title="Send (Shift+Enter)">
+              <span id="composer-send-label">Send</span>
+            </button>
+          </div>
+          <div class="composer-hint">
+            <span>Enter = newline · <strong>Shift+Enter</strong> = send</span>
+            <span id="composer-upload-status" class="upload-status"></span>
+          </div>
+        </section>
+      </main>
+    </div>
+  </div>
+
+  <!-- Floating Context Menu -->
+  <div id="context-menu" class="context-menu hidden" role="menu"></div>
+
+  <!-- Pairing PIN Modal -->
+  <div id="pin-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="pin-modal-title">
+    <div class="modal-card modal-sm">
+      <div class="pin-modal-header">
+        <div class="pin-logo" aria-hidden="true">
+          <svg viewBox="0 0 28 28" width="36" height="36" fill="none">
+            <rect x="2" y="2" width="24" height="24" rx="7" fill="currentColor" opacity="0.14"></rect>
+            <path d="M8 9.5h12M8 14h8.5M8 18.5h5.5" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"></path>
+            <circle cx="19.5" cy="18.5" r="2.2" fill="currentColor"></circle>
+          </svg>
+        </div>
+        <h2 id="pin-modal-title" class="modal-title">Connect to ThreadLog</h2>
+        <p id="pin-server-meta" class="modal-subtitle">Enter the 6-digit Pairing PIN shown on your phone.</p>
+      </div>
+
+      <form id="pin-form" class="pin-form">
+        <input
+          id="pin-input"
+          class="pin-input"
+          type="text"
+          inputmode="numeric"
+          pattern="[0-9]*"
+          maxlength="6"
+          autocomplete="one-time-code"
+          placeholder="000000"
+          aria-label="6-digit Pairing PIN"
+          required
+        >
+        <p id="pin-error" class="form-error hidden" role="alert"></p>
+        <button id="pin-submit-btn" class="btn btn-primary btn-full" type="submit">Connect</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- Image Lightbox Modal -->
+  <div id="lightbox-modal" class="modal-backdrop lightbox-backdrop hidden" role="dialog" aria-modal="true" aria-label="Image preview">
+    <div class="lightbox-content">
+      <button id="lightbox-close-btn" class="lightbox-close" type="button" aria-label="Close image preview">&times;</button>
+      <img id="lightbox-img" src="" alt="Attachment preview">
+      <div class="lightbox-footer">
+        <span id="lightbox-caption"></span>
+        <a id="lightbox-open-link" href="#" target="_blank" rel="noopener noreferrer" class="btn btn-secondary btn-xs">Open original</a>
+      </div>
+    </div>
+  </div>
+
+  <!-- Tag Color Picker Modal -->
+  <div id="color-picker-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="color-picker-title">
+    <div class="modal-card modal-sm">
+      <div class="modal-header">
+        <h2 id="color-picker-title" class="modal-title">Tag Color</h2>
+        <button class="icon-btn-sm" data-close-modal="color-picker-modal" type="button" aria-label="Close">&times;</button>
+      </div>
+      <div id="color-picker-preview" class="color-picker-preview"></div>
+      <div id="color-picker-grid" class="color-picker-grid"></div>
+    </div>
+  </div>
+
+  <!-- Tag Picker / Multi-Select Batch Tag Modal -->
+  <div id="tag-picker-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="tag-picker-title">
+    <div class="modal-card modal-md">
+      <div class="modal-header">
+        <h2 id="tag-picker-title" class="modal-title">Select Tags</h2>
+        <button class="icon-btn-sm" data-close-modal="tag-picker-modal" type="button" aria-label="Close">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div class="tag-picker-search-row">
+          <input id="tag-picker-search" type="search" placeholder="Search or type a new tag path..." autocomplete="off">
+          <button id="tag-picker-create-btn" class="btn btn-secondary btn-sm hidden" type="button">+ Create</button>
+        </div>
+        <div id="tag-picker-list" class="tag-picker-list"></div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-ghost btn-sm" data-close-modal="tag-picker-modal" type="button">Cancel</button>
+        <button id="tag-picker-apply-btn" class="btn btn-primary btn-sm" type="button">Apply</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Multi-Select Batch TODO / Priority Modal -->
+  <div id="batch-todo-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="batch-todo-title">
+    <div class="modal-card modal-sm">
+      <div class="modal-header">
+        <h2 id="batch-todo-title" class="modal-title">Batch TODO &amp; Priority</h2>
+        <button class="icon-btn-sm" data-close-modal="batch-todo-modal" type="button" aria-label="Close">&times;</button>
+      </div>
+      <div class="modal-body batch-todo-body">
+        <div class="batch-group">
+          <span class="section-label">Task Status</span>
+          <div class="batch-pill-grid">
+            <button class="btn btn-secondary btn-sm" data-batch-status="TODO" type="button">☐ Mark TODO</button>
+            <button class="btn btn-secondary btn-sm" data-batch-status="DONE" type="button">☑ Mark Done</button>
+            <button class="btn btn-secondary btn-sm" data-batch-status="NONE" type="button">Remove TODO</button>
+          </div>
+        </div>
+        <div class="batch-group">
+          <span class="section-label">Priority</span>
+          <div class="batch-pill-grid">
+            <button class="btn btn-secondary btn-sm priority-btn-high" data-batch-priority="HIGH" type="button">High</button>
+            <button class="btn btn-secondary btn-sm priority-btn-medium" data-batch-priority="MEDIUM" type="button">Medium</button>
+            <button class="btn btn-secondary btn-sm priority-btn-low" data-batch-priority="LOW" type="button">Low</button>
+            <button class="btn btn-secondary btn-sm priority-btn-none" data-batch-priority="NONE" type="button">None</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast / Undo Snackbar -->
+  <div id="toast-container" class="toast-container" aria-live="polite"></div>
+
+  <script type="module" src="./js/app.js"></script>
+</body>
+</html>
