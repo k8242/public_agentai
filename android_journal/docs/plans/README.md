@@ -24,4 +24,5 @@ Plans are organized by type using `YYYY-MM-DD-<short-slug>.md`:
 | 2026-11-24 | Feature | [Adaptive Yarn, Pencil & Highlighter App Logo](features/2026-11-24-threadlog-app-logo.md) | Implemented | `9be4c4f` |
 | 2026-11-24 | Feature | [Fast Tagging, Shift+Enter, Tag Sort/Colors, All Notes Filters, Multi-Select, Sub-Tag Tabs & TODO↔Tag Cross-Filtering](features/2026-11-24-fast-tagging-multiselect-subtabs.md) | Implemented | `a4cbd9a` |
 | 2026-11-28 | Feature | [Rich OpenGraph Metadata & Cached External Link Preview Thumbnails](features/2026-11-28-opengraph-link-previews.md) | Implemented | `53a2c91` |
-| 2026-11-28 | Feature | [Companion Web Client (Stages 1 & 3) & Client-Side Web OAuth Google Sheets/Drive Sync (Stage 2)](features/2026-11-28-companion-web-and-cloud-sync-roadmap.md) | Stages 1 & 2 Implemented; Stage 3 Planned | `7aca88d` / *(this commit)* |
+| 2026-11-28 | Feature | [Companion Web Client (Stages 1 & 3) & Client-Side Web OAuth Google Sheets/Drive Sync (Stage 2)](features/2026-11-28-companion-web-and-cloud-sync-roadmap.md) | Stages 1–3 Implemented | `7aca88d` / `46cdc82` |
+| 2026-12-01 | Feature | [Stage 3 Standalone Cloud Web App & Template-Populated Weekly Digest](features/2026-12-01-stage3-cloud-web-app-and-digest.md) | Implemented | *(this commit)* |

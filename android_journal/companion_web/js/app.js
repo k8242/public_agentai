@@ -2,6 +2,18 @@
 // SPDX-License-Identifier: MIT
 
 import { LanDataAdapter } from './api/lanAdapter.js';
+import { GoogleSheetsDriveAdapter } from './api/sheetsAdapter.js';
+import {
+  BUILTIN_DIGEST_TEMPLATES,
+  DEFAULT_SECTION_TAGS,
+  DIGEST_PLACEHOLDER_REFERENCE,
+  computeWeekCalendarMeta,
+  deleteCustomDigestTemplate,
+  loadCustomDigestTemplates,
+  populateDigestTemplate,
+  saveCustomDigestTemplate,
+  shiftDateYmd,
+} from './ui/digest.js';
 import {
   TAG_COLOR_PRESETS,
   computeTagDisplayLabels,
@@ -18,6 +30,19 @@ import {
 const THEME_STORAGE_KEY = 'threadlog_theme';
 const QUICK_REACTIONS = ['👍', '❤️', '🔥', '💡', '✅', '👀'];
 const PAGE_LIMIT = 50;
+const DIGEST_QUICK_TOKENS = [
+  '{{title}}',
+  '{{year_tag}}',
+  '{{topics_by_day}}',
+  '{{chats}}',
+  '{{reading_media}}',
+  '{{wins}}',
+  '{{til}}',
+  '{{spending_total}}',
+  '{{spending_by_day}}',
+  '{{daily_logs}}',
+  '{{tag:projects/threadlog}}',
+];
 
 /**
  * Safely allow only http:// or https:// URLs in anchor hrefs.
@@ -116,9 +141,16 @@ function normalizeTag(raw) {
 
 class ThreadLogCompanionApp {
   constructor() {
-    this.adapter = new LanDataAdapter({
+    this.lanAdapter = new LanDataAdapter({
       onUnauthorized: () => this.handleUnauthorized(),
     });
+    this.sheetsAdapter = new GoogleSheetsDriveAdapter({
+      onUnauthorized: () => this.handleStage3Unauthorized(),
+      onSyncConflict: (diff) => this._openConflictModal(diff),
+      onSyncStateChange: (syncState) => this._handleStage3SyncState(syncState),
+    });
+    this.adapter = this.lanAdapter;
+    this.connectionMode = 'lan'; // 'lan' | 'cloud' | 'offline'
 
     this.state = {
       isDark: false,
@@ -182,6 +214,24 @@ class ThreadLogCompanionApp {
       tagPickerSelectedIds: new Set(),
       tagPickerInitialIds: new Set(),
       tagPickerQuery: '',
+
+      // Stage 3 Sync & Conflict state
+      stage3SyncStatus: 'idle',
+      pendingConflictDiff: null,
+      conflictResolutions: {},
+
+      // Stage 3 Weekly Digest Studio state
+      digestDate: getLocalDateKey(Date.now()),
+      digestTemplateId: BUILTIN_DIGEST_TEMPLATES[0].id,
+      digestTemplateText: BUILTIN_DIGEST_TEMPLATES[0].content,
+      digestFormat: BUILTIN_DIGEST_TEMPLATES[0].format,
+      digestOrder: 'desc',
+      digestSpendingMode: 'auto',
+      digestViewMode: 'raw', // 'raw' | 'preview'
+      digestLastOutput: '',
+      digestLastCalendar: null,
+      digestWeekEntries: [],
+      digestSectionTags: { ...DEFAULT_SECTION_TAGS },
     };
 
     this._unsubscribeSse = null;
@@ -192,6 +242,7 @@ class ThreadLogCompanionApp {
     this.dom = this._bindDom();
     this._initTheme();
     this._attachListeners();
+    this._registerServiceWorker();
     this._bootstrap();
   }
 
@@ -213,6 +264,9 @@ class ThreadLogCompanionApp {
       viewSubtitle: q('view-subtitle'),
       globalSearchInput: q('global-search-input'),
       globalSearchClear: q('global-search-clear'),
+      digestOpenBtn: q('digest-open-btn'),
+      cloudSyncNowBtn: q('cloud-sync-now-btn'),
+      backupToolsBtn: q('backup-tools-btn'),
       sseStatusPill: q('sse-status-pill'),
       sseStatusLabel: q('sse-status-label'),
       themeToggleBtn: q('theme-toggle-btn'),
@@ -223,6 +277,8 @@ class ThreadLogCompanionApp {
       navCountAll: q('nav-count-all'),
       navCountTodos: q('nav-count-todos'),
       navCountArchived: q('nav-count-archived'),
+      sidebarDigestBtn: q('sidebar-digest-btn'),
+      sidebarOpenSheetLink: q('sidebar-open-sheet-link'),
       toggleNewTagBtn: q('toggle-new-tag-btn'),
       newTagForm: q('new-tag-form'),
       newTagInput: q('new-tag-input'),
@@ -295,6 +351,80 @@ class ThreadLogCompanionApp {
       tagPickerApplyBtn: q('tag-picker-apply-btn'),
 
       batchTodoModal: q('batch-todo-modal'),
+
+      // Stage 3 Connect Modal
+      stage3ConnectModal: q('stage3-connect-modal'),
+      connectTabCloud: q('connect-tab-cloud'),
+      connectTabOffline: q('connect-tab-offline'),
+      connectTabLan: q('connect-tab-lan'),
+      connectPaneCloud: q('connect-pane-cloud'),
+      connectPaneOffline: q('connect-pane-offline'),
+      connectPaneLan: q('connect-pane-lan'),
+      fileProtocolWarning: q('file-protocol-warning'),
+      cloudConnectForm: q('cloud-connect-form'),
+      cloudClientIdInput: q('cloud-client-id-input'),
+      cloudSheetIdInput: q('cloud-sheet-id-input'),
+      cloudOriginValue: q('cloud-origin-value'),
+      copyOriginBtn: q('copy-origin-btn'),
+      cloudConnectError: q('cloud-connect-error'),
+      cloudConnectBtn: q('cloud-connect-btn'),
+      offlineResumeBox: q('offline-resume-box'),
+      offlineResumeBtn: q('offline-resume-btn'),
+      connectImportFileInput: q('connect-import-file-input'),
+      offlineSampleBtn: q('offline-sample-btn'),
+      offlineFreshBtn: q('offline-fresh-btn'),
+      offlineConnectError: q('offline-connect-error'),
+      switchToPinBtn: q('switch-to-pin-btn'),
+
+      // Stage 3 Weekly Digest Studio Modal
+      digestModal: q('digest-modal'),
+      digestComputedTitlePill: q('digest-computed-title-pill'),
+      digestStatsPill: q('digest-stats-pill'),
+      digestPrevWeekBtn: q('digest-prev-week-btn'),
+      digestDateInput: q('digest-date-input'),
+      digestThisWeekBtn: q('digest-this-week-btn'),
+      digestNextWeekBtn: q('digest-next-week-btn'),
+      digestTemplateSelect: q('digest-template-select'),
+      digestFormatSelect: q('digest-format-select'),
+      digestOrderSelect: q('digest-order-select'),
+      digestSpendingSelect: q('digest-spending-select'),
+      digestUploadTemplateInput: q('digest-upload-template-input'),
+      digestSaveTemplateBtn: q('digest-save-template-btn'),
+      digestDeleteTemplateBtn: q('digest-delete-template-btn'),
+      digestTagRulesToggle: q('digest-tag-rules-toggle'),
+      digestTagRulesPanel: q('digest-tag-rules-panel'),
+      ruleTagsTopics: q('rule-tags-topics'),
+      ruleTagsChats: q('rule-tags-chats'),
+      ruleTagsReading: q('rule-tags-reading'),
+      ruleTagsWins: q('rule-tags-wins'),
+      ruleTagsTil: q('rule-tags-til'),
+      ruleTagsSpending: q('rule-tags-spending'),
+      digestTokensToggle: q('digest-tokens-toggle'),
+      digestQuickTokens: q('digest-quick-tokens'),
+      digestAllTokens: q('digest-all-tokens'),
+      digestTemplateInput: q('digest-template-input'),
+      digestViewRawBtn: q('digest-view-raw-btn'),
+      digestViewPreviewBtn: q('digest-view-preview-btn'),
+      digestOutputRaw: q('digest-output-raw'),
+      digestOutputPreview: q('digest-output-preview'),
+      digestRangeCaption: q('digest-range-caption'),
+      digestSaveNoteBtn: q('digest-save-note-btn'),
+      digestDownloadBtn: q('digest-download-btn'),
+      digestCopyBtn: q('digest-copy-btn'),
+
+      // Stage 3 Sync Conflict Modal
+      conflictModal: q('conflict-modal'),
+      conflictSummaryText: q('conflict-summary-text'),
+      conflictKeepAllLocal: q('conflict-keep-all-local'),
+      conflictKeepAllRemote: q('conflict-keep-all-remote'),
+      conflictKeepAllBoth: q('conflict-keep-all-both'),
+      conflictList: q('conflict-list'),
+      conflictApplyBtn: q('conflict-apply-btn'),
+
+      // Stage 3 Backup Modal
+      backupModal: q('backup-modal'),
+      backupImportFileInput: q('backup-import-file-input'),
+
       toastContainer: q('toast-container'),
     };
   }
@@ -342,34 +472,682 @@ class ThreadLogCompanionApp {
     }
   }
 
-  /* ==================== Bootstrap & Auth ==================== */
+  /* ==================== PWA Service Worker ==================== */
+
+  _registerServiceWorker() {
+    if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return;
+    const isSecureOrigin =
+      window.location.protocol === 'https:' ||
+      window.location.hostname === 'localhost' ||
+      window.location.hostname === '127.0.0.1';
+    if (!isSecureOrigin) return;
+    navigator.serviceWorker.register('./sw.js').catch(() => {
+      // Service worker registration is optional; fail silently.
+    });
+  }
+
+  /* ==================== Bootstrap & Auth (Stage 1 LAN & Stage 3 Standalone) ==================== */
 
   async _bootstrap() {
-    try {
-      const info = await this.adapter.getInfo();
-      this.state.serverInfo = info;
-      const appLabel = info.appName || 'ThreadLog';
-      const version = info.version ? ` v${info.version}` : '';
-      this.dom.viewSubtitle.textContent = `${appLabel}${version} · Wi-Fi Companion`;
-      this.dom.pinServerMeta.textContent = `Connected to ${appLabel}${version}. Enter the 6-digit Pairing PIN shown on your phone.`;
-    } catch {
-      this.dom.pinServerMeta.textContent =
-        'Enter the 6-digit Pairing PIN shown on your phone in ThreadLog → Wi-Fi Companion.';
-    }
+    // 1. Detect whether we are being served from Stage 1 Android Wi-Fi Companion Server.
+    const host = window.location.hostname || '';
+    const isStaticCloudHost =
+      window.location.protocol === 'file:' ||
+      host.endsWith('.github.io') ||
+      host.endsWith('.pages.dev') ||
+      host.endsWith('.netlify.app') ||
+      host.endsWith('.vercel.app');
 
-    if (this.adapter.isAuthenticated() || this.state.serverInfo?.requiresPin === false) {
+    let lanInfo = null;
+    if (!isStaticCloudHost) {
       try {
-        await this._loadInitialData();
-        this._connectSse();
-        return;
-      } catch (err) {
-        if (err?.status !== 401) {
-          this.showToast(err?.message || 'Unable to connect to ThreadLog server');
+        const probe = await this.lanAdapter.getInfo();
+        if (probe && typeof probe === 'object' && probe.appName && probe.requiresPin !== undefined) {
+          lanInfo = probe;
         }
+      } catch {
+        lanInfo = null;
       }
     }
 
-    this._openPinModal();
+    if (lanInfo) {
+      // Stage 1: Android Wi-Fi Companion LAN Server
+      this.connectionMode = 'lan';
+      this.adapter = this.lanAdapter;
+      this.state.serverInfo = lanInfo;
+      this._updateStage3Chrome();
+
+      const appLabel = lanInfo.appName || 'ThreadLog';
+      const version = lanInfo.version ? ` v${lanInfo.version}` : '';
+      this.dom.viewSubtitle.textContent = `${appLabel}${version} · Wi-Fi Companion`;
+      this.dom.pinServerMeta.textContent = `Connected to ${appLabel}${version}. Enter the 6-digit Pairing PIN shown on your phone.`;
+
+      if (this.lanAdapter.isAuthenticated() || lanInfo.requiresPin === false) {
+        try {
+          await this._loadInitialData();
+          this._connectSse();
+          return;
+        } catch (err) {
+          if (err?.status !== 401) {
+            this.showToast(err?.message || 'Unable to connect to ThreadLog server');
+          }
+        }
+      }
+      this._openPinModal();
+      return;
+    }
+
+    // Stage 3: Standalone Cloud Web App (GitHub Pages / localhost / static host)
+    this.connectionMode = 'cloud';
+    this.adapter = this.sheetsAdapter;
+    this.state.serverInfo = await this.sheetsAdapter.getInfo();
+    this._updateStage3Chrome();
+    await this._openStage3ConnectModal();
+  }
+
+  _updateStage3Chrome() {
+    const isStage3 = this.connectionMode !== 'lan';
+    const isCloud = this.connectionMode === 'cloud' && this.sheetsAdapter.mode === 'cloud';
+
+    document.querySelectorAll('.stage3-only').forEach((el) => {
+      el.classList.toggle('hidden', !isStage3);
+    });
+    document.querySelectorAll('.stage3-cloud-only').forEach((el) => {
+      el.classList.toggle('hidden', !isCloud);
+    });
+
+    if (isStage3) {
+      this.dom.disconnectBtn.textContent = isCloud ? 'Sign Out' : 'Switch';
+      if (isCloud) {
+        this.dom.viewSubtitle.textContent = 'ThreadLog Web · Google Sheets';
+        const cfg = this.sheetsAdapter.getConfig();
+        if (cfg.spreadsheetUrl && this.dom.sidebarOpenSheetLink) {
+          this.dom.sidebarOpenSheetLink.href = cfg.spreadsheetUrl;
+        }
+      } else if (this.sheetsAdapter.mode === 'offline') {
+        this.dom.viewSubtitle.textContent = 'ThreadLog Web · Local Workspace';
+      } else {
+        this.dom.viewSubtitle.textContent = 'ThreadLog Web · Standalone';
+      }
+    } else {
+      this.dom.disconnectBtn.textContent = 'Disconnect';
+    }
+  }
+
+  async _openStage3ConnectModal(defaultTab = null, errorMessage = '') {
+    const cfg = this.sheetsAdapter.getConfig();
+    this.dom.cloudClientIdInput.value = cfg.clientId || '';
+    this.dom.cloudSheetIdInput.value = cfg.spreadsheetId || '';
+
+    const isFileProto = window.location.protocol === 'file:';
+    this.dom.fileProtocolWarning.classList.toggle('hidden', !isFileProto);
+    this.dom.cloudOriginValue.textContent = isFileProto ? '(file:// unsupported)' : window.location.origin;
+
+    const hasSavedLocal = await this.sheetsAdapter.hasSavedLocalWorkspace();
+    this.dom.offlineResumeBox.classList.toggle('hidden', !hasSavedLocal);
+
+    if (errorMessage) {
+      this.dom.cloudConnectError.textContent = errorMessage;
+      this.dom.cloudConnectError.classList.remove('hidden');
+    } else {
+      this.dom.cloudConnectError.classList.add('hidden');
+    }
+    this.dom.offlineConnectError.classList.add('hidden');
+
+    const tab = defaultTab || (isFileProto ? 'offline' : 'cloud');
+    this._selectConnectTab(tab);
+    this.dom.stage3ConnectModal.classList.remove('hidden');
+  }
+
+  _closeStage3ConnectModal() {
+    this.dom.stage3ConnectModal.classList.add('hidden');
+    this.dom.cloudConnectError.classList.add('hidden');
+    this.dom.offlineConnectError.classList.add('hidden');
+  }
+
+  _selectConnectTab(tabName) {
+    const map = [
+      ['cloud', this.dom.connectTabCloud, this.dom.connectPaneCloud],
+      ['offline', this.dom.connectTabOffline, this.dom.connectPaneOffline],
+      ['lan', this.dom.connectTabLan, this.dom.connectPaneLan],
+    ];
+    for (const [key, tabBtn, pane] of map) {
+      const active = key === tabName;
+      tabBtn.classList.toggle('active', active);
+      tabBtn.setAttribute('aria-selected', String(active));
+      pane.classList.toggle('hidden', !active);
+    }
+  }
+
+  async _handleCloudConnectSubmit(e) {
+    e.preventDefault();
+    const clientId = this.dom.cloudClientIdInput.value.trim();
+    const spreadsheetId = this.dom.cloudSheetIdInput.value.trim();
+    if (!clientId) {
+      this.dom.cloudConnectError.textContent = 'Please enter your Google OAuth Web Client ID.';
+      this.dom.cloudConnectError.classList.remove('hidden');
+      return;
+    }
+
+    this.dom.cloudConnectBtn.disabled = true;
+    this.dom.cloudConnectBtn.textContent = 'Connecting to Google…';
+    this.dom.cloudConnectError.classList.add('hidden');
+
+    try {
+      this.connectionMode = 'cloud';
+      this.adapter = this.sheetsAdapter;
+      const res = await this.sheetsAdapter.connectCloud({ clientId, spreadsheetId });
+      this._closeStage3ConnectModal();
+      this._updateStage3Chrome();
+      await this._loadInitialData();
+      this._connectSse();
+      this.showToast(
+        res.created
+          ? 'Created new "ThreadLog Backup" Google Sheet'
+          : `Synced ${res.entryCount} notes from Google Sheets`,
+      );
+    } catch (err) {
+      this.dom.cloudConnectError.textContent = err?.message || 'Unable to connect to Google Sheets.';
+      this.dom.cloudConnectError.classList.remove('hidden');
+    } finally {
+      this.dom.cloudConnectBtn.disabled = false;
+      this.dom.cloudConnectBtn.textContent = 'Connect Google Account & Sync';
+    }
+  }
+
+  async _enterOfflineWorkspace(action, file = null) {
+    this.dom.offlineConnectError.classList.add('hidden');
+    try {
+      this.connectionMode = 'offline';
+      this.adapter = this.sheetsAdapter;
+      if (action === 'resume') {
+        const res = await this.sheetsAdapter.connectOffline({ resumeSaved: true });
+        this.showToast(`Resumed local workspace (${res.entryCount} notes)`);
+      } else if (action === 'sample') {
+        const res = await this.sheetsAdapter.loadSampleWorkspace();
+        this.showToast(`Loaded sample week (${res.entryCount} notes) — try Weekly Digest!`);
+      } else if (action === 'fresh') {
+        await this.sheetsAdapter.connectOffline({ resumeSaved: false });
+        this.showToast('Started empty local journal');
+      } else if (action === 'import' && file) {
+        const res = await this.sheetsAdapter.importBackupFile(file, { merge: false });
+        this.showToast(`Imported ${res.entryCount} notes from ${file.name}`);
+      }
+      this._closeStage3ConnectModal();
+      this._updateStage3Chrome();
+      await this._loadInitialData();
+      this._connectSse();
+    } catch (err) {
+      this.dom.offlineConnectError.textContent = err?.message || 'Unable to open local workspace.';
+      this.dom.offlineConnectError.classList.remove('hidden');
+    }
+  }
+
+  handleStage3Unauthorized() {
+    this._stopSse();
+    this._setSseStatus('disconnected');
+    this._openStage3ConnectModal(
+      'cloud',
+      'Your Google OAuth session expired. Click Connect Google Account to refresh access.',
+    );
+  }
+
+  _handleStage3SyncState(syncState) {
+    if (this.connectionMode === 'lan') return;
+    this.state.stage3SyncStatus = syncState.status;
+    const pill = this.dom.sseStatusPill;
+    const glyph = this.dom.cloudSyncNowBtn?.querySelector('.sync-glyph');
+
+    pill.classList.remove('status-live', 'status-reconnecting', 'status-disconnected', 'status-conflict');
+    glyph?.classList.remove('sync-spinning');
+
+    if (syncState.status === 'synced') {
+      pill.classList.add('status-live');
+      this.dom.sseStatusLabel.textContent = 'Synced';
+      pill.title = syncState.lastSyncAtIso ? `Last synced ${syncState.lastSyncAtIso}` : 'Synced with Google Sheets';
+    } else if (syncState.status === 'local') {
+      pill.classList.add('status-live');
+      this.dom.sseStatusLabel.textContent = 'Local';
+      pill.title = 'Local browser workspace (IndexedDB)';
+    } else if (syncState.status === 'syncing') {
+      pill.classList.add('status-reconnecting');
+      this.dom.sseStatusLabel.textContent = 'Syncing…';
+      glyph?.classList.add('sync-spinning');
+    } else if (syncState.status === 'conflict') {
+      pill.classList.add('status-conflict');
+      this.dom.sseStatusLabel.textContent = 'Conflict';
+      pill.title = 'Click to resolve Google Sheets sync conflicts';
+    } else {
+      pill.classList.add('status-disconnected');
+      this.dom.sseStatusLabel.textContent = syncState.status === 'error' ? 'Sync Error' : 'Offline';
+      if (syncState.error) pill.title = syncState.error;
+    }
+  }
+
+  async _handleManualCloudSync() {
+    if (this.connectionMode !== 'cloud' || this.sheetsAdapter.mode !== 'cloud') return;
+    try {
+      const res = await this.sheetsAdapter.syncNow();
+      if (res.status === 'synced') {
+        await this._refreshSilent();
+        this.showToast('Synced with Google Sheets');
+      }
+    } catch (err) {
+      this.showToast(err?.message || 'Sync failed');
+    }
+  }
+
+  /* ==================== Stage 3 Sync Conflict Resolution ==================== */
+
+  _openConflictModal(diff) {
+    if (!diff || !Array.isArray(diff.conflicts) || diff.conflicts.length === 0) return;
+    this.state.pendingConflictDiff = diff;
+    this.state.conflictResolutions = {};
+    for (const c of diff.conflicts) {
+      this.state.conflictResolutions[c.diffKey] = 'KEEP_LOCAL';
+    }
+    this.dom.conflictSummaryText.textContent = `${diff.conflicts.length} note(s) were modified on both Web and Google Sheets. Choose how to merge each conflict.`;
+    this._renderConflictList();
+    this.dom.conflictModal.classList.remove('hidden');
+  }
+
+  _renderConflictList() {
+    const diff = this.state.pendingConflictDiff;
+    if (!diff) return;
+    this.dom.conflictList.innerHTML = diff.conflicts
+      .map((c) => {
+        const decision = this.state.conflictResolutions[c.diffKey] || 'KEEP_LOCAL';
+        const localBody = c.localRow?.bodyRaw || '(empty)';
+        const remoteBody = c.remoteRow?.deleted
+          ? '(deleted on Google Sheet)'
+          : c.remoteRow?.bodyRaw || '(empty)';
+        const localTags = (c.localRow?.visibleTags || []).map((t) => `#${t}`).join(' ');
+        const remoteTags = (c.remoteRow?.visibleTags || []).map((t) => `#${t}`).join(' ');
+
+        return `
+          <div class="conflict-card" data-conflict-key="${escapeHtml(c.diffKey)}">
+            <div class="conflict-compare-grid">
+              <div class="conflict-side">
+                <span class="conflict-side-label">Web (Local)</span>
+                <div class="conflict-side-body">${escapeHtml(localBody)}</div>
+                ${localTags ? `<span class="field-hint">${escapeHtml(localTags)}</span>` : ''}
+              </div>
+              <div class="conflict-side">
+                <span class="conflict-side-label">Google Sheet (Remote)</span>
+                <div class="conflict-side-body">${escapeHtml(remoteBody)}</div>
+                ${remoteTags ? `<span class="field-hint">${escapeHtml(remoteTags)}</span>` : ''}
+              </div>
+            </div>
+            <div class="conflict-choice-row">
+              <button class="btn btn-secondary btn-xs conflict-choice-btn ${decision === 'KEEP_LOCAL' ? 'active' : ''}" data-conflict-pick="KEEP_LOCAL" data-conflict-for="${escapeHtml(c.diffKey)}" type="button">Keep Web</button>
+              <button class="btn btn-secondary btn-xs conflict-choice-btn ${decision === 'KEEP_REMOTE' ? 'active' : ''}" data-conflict-pick="KEEP_REMOTE" data-conflict-for="${escapeHtml(c.diffKey)}" type="button">Keep Sheet</button>
+              <button class="btn btn-secondary btn-xs conflict-choice-btn ${decision === 'KEEP_BOTH' ? 'active' : ''}" data-conflict-pick="KEEP_BOTH" data-conflict-for="${escapeHtml(c.diffKey)}" type="button">Keep Both</button>
+            </div>
+          </div>
+        `;
+      })
+      .join('');
+  }
+
+  async _applyConflictResolutions() {
+    this.dom.conflictApplyBtn.disabled = true;
+    try {
+      await this.sheetsAdapter.resolveSyncConflicts(this.state.conflictResolutions);
+      this.state.pendingConflictDiff = null;
+      this.dom.conflictModal.classList.add('hidden');
+      await this._refreshSilent();
+      this.showToast('Conflicts resolved & synced to Google Sheets');
+    } catch (err) {
+      this.showToast(err?.message || 'Failed to apply conflict resolution');
+    } finally {
+      this.dom.conflictApplyBtn.disabled = false;
+    }
+  }
+
+  /* ==================== Stage 3 Backup Export / Import ==================== */
+
+  async _handleExportBackup(format) {
+    try {
+      const { bytes, mimeType, filename } = await this.sheetsAdapter.exportBackup(format);
+      const blob = new Blob([bytes], { type: mimeType });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      this.showToast(`Downloaded ${filename}`);
+    } catch (err) {
+      this.showToast(err?.message || 'Backup export failed');
+    }
+  }
+
+  async _handleBackupModalImport(file) {
+    if (!file) return;
+    const modeRadio = document.querySelector('input[name="backup-import-mode"]:checked');
+    const merge = (modeRadio?.value || 'merge') === 'merge';
+    try {
+      const res = await this.sheetsAdapter.importBackupFile(file, { merge });
+      this.dom.backupModal.classList.add('hidden');
+      await this._loadInitialData();
+      this.showToast(`${merge ? 'Merged' : 'Loaded'} ${res.entryCount} notes from ${file.name}`);
+    } catch (err) {
+      this.showToast(err?.message || 'Import failed');
+    } finally {
+      this.dom.backupImportFileInput.value = '';
+    }
+  }
+
+  /* ==================== Stage 3 Weekly Digest Summary Studio ==================== */
+
+  async _openDigestModal() {
+    if (this.connectionMode === 'lan') return;
+    this._closeMobileSidebar();
+
+    // Default to the week of the most recent entry if current week has no notes
+    const allEntries = await this.sheetsAdapter.getAllEntries({ includeArchived: false });
+    const todayYmd = getLocalDateKey(Date.now());
+    const todayCal = computeWeekCalendarMeta(todayYmd);
+    const hasThisWeek = allEntries.some(
+      (e) => e.localDate >= todayCal.monDate && e.localDate <= todayCal.sunDate,
+    );
+    if (!hasThisWeek && allEntries.length > 0) {
+      const latest = [...allEntries].sort((a, b) => b.createdAtMs - a.createdAtMs)[0];
+      if (latest?.localDate) {
+        this.state.digestDate = latest.localDate;
+      }
+    } else {
+      this.state.digestDate = todayYmd;
+    }
+
+    this._renderDigestTemplateOptions();
+    this._renderDigestTokenPalettes();
+    this._syncDigestRuleInputs();
+    this.dom.digestDateInput.value = this.state.digestDate;
+    this.dom.digestTemplateInput.value = this.state.digestTemplateText;
+    this.dom.digestFormatSelect.value = this.state.digestFormat;
+    this.dom.digestOrderSelect.value = this.state.digestOrder;
+    this.dom.digestSpendingSelect.value = this.state.digestSpendingMode;
+    this._setDigestViewMode(this.state.digestViewMode);
+
+    await this._refreshDigestOutput();
+    this.dom.digestModal.classList.remove('hidden');
+  }
+
+  _getAllDigestTemplates() {
+    return [...BUILTIN_DIGEST_TEMPLATES, ...loadCustomDigestTemplates()];
+  }
+
+  _renderDigestTemplateOptions() {
+    const all = this._getAllDigestTemplates();
+    this.dom.digestTemplateSelect.innerHTML = all
+      .map(
+        (t) =>
+          `<option value="${escapeHtml(t.id)}" ${t.id === this.state.digestTemplateId ? 'selected' : ''}>${escapeHtml(
+            t.isCustom ? `★ ${t.name}` : t.name,
+          )}</option>`,
+      )
+      .join('');
+    const current = all.find((t) => t.id === this.state.digestTemplateId);
+    this.dom.digestDeleteTemplateBtn.classList.toggle('hidden', !current?.isCustom);
+  }
+
+  _renderDigestTokenPalettes() {
+    this.dom.digestQuickTokens.innerHTML = DIGEST_QUICK_TOKENS.map(
+      (tok) => `<button class="token-chip" type="button" data-insert-token="${escapeHtml(tok)}">${escapeHtml(tok)}</button>`,
+    ).join('');
+
+    this.dom.digestAllTokens.innerHTML = DIGEST_PLACEHOLDER_REFERENCE.map(
+      (item) => `
+        <button class="token-ref-row" type="button" data-insert-token="${escapeHtml(item.token)}">
+          <span class="token-ref-code">${escapeHtml(item.token)}</span>
+          <span class="token-ref-desc">${escapeHtml(item.desc)}</span>
+        </button>
+      `,
+    ).join('');
+  }
+
+  _syncDigestRuleInputs() {
+    const rules = this.state.digestSectionTags;
+    this.dom.ruleTagsTopics.value = (rules.topics || []).join(', ');
+    this.dom.ruleTagsChats.value = (rules.chats || []).join(', ');
+    this.dom.ruleTagsReading.value = (rules.reading || []).join(', ');
+    this.dom.ruleTagsWins.value = (rules.wins || []).join(', ');
+    this.dom.ruleTagsTil.value = (rules.til || []).join(', ');
+    this.dom.ruleTagsSpending.value = (rules.spending || []).join(', ');
+  }
+
+  _readDigestRuleInputs() {
+    const parse = (val) =>
+      String(val || '')
+        .split(',')
+        .map((s) => s.trim().replace(/^#+/, ''))
+        .filter(Boolean);
+    this.state.digestSectionTags = {
+      topics: parse(this.dom.ruleTagsTopics.value),
+      chats: parse(this.dom.ruleTagsChats.value),
+      reading: parse(this.dom.ruleTagsReading.value),
+      wins: parse(this.dom.ruleTagsWins.value),
+      til: parse(this.dom.ruleTagsTil.value),
+      spending: parse(this.dom.ruleTagsSpending.value),
+    };
+  }
+
+  _insertDigestToken(token) {
+    const ta = this.dom.digestTemplateInput;
+    const start = ta.selectionStart ?? ta.value.length;
+    const end = ta.selectionEnd ?? ta.value.length;
+    ta.value = ta.value.slice(0, start) + token + ta.value.slice(end);
+    this.state.digestTemplateText = ta.value;
+    ta.focus();
+    ta.setSelectionRange(start + token.length, start + token.length);
+    this._refreshDigestOutput();
+  }
+
+  _setDigestViewMode(mode) {
+    this.state.digestViewMode = mode === 'preview' ? 'preview' : 'raw';
+    const isPreview = this.state.digestViewMode === 'preview';
+    this.dom.digestViewRawBtn.classList.toggle('active', !isPreview);
+    this.dom.digestViewPreviewBtn.classList.toggle('active', isPreview);
+    this.dom.digestOutputRaw.classList.toggle('hidden', isPreview);
+    this.dom.digestOutputPreview.classList.toggle('hidden', !isPreview);
+  }
+
+  async _refreshDigestOutput() {
+    const cal = computeWeekCalendarMeta(this.state.digestDate);
+    const weekEntries = await this.sheetsAdapter.getAllEntries({
+      startDate: cal.monDate,
+      endDate: cal.sunDate,
+      includeArchived: false,
+    });
+    this.state.digestWeekEntries = weekEntries;
+
+    const { output, calendar, stats } = populateDigestTemplate(
+      this.state.digestTemplateText,
+      weekEntries,
+      {
+        anchorDate: this.state.digestDate,
+        format: this.state.digestFormat,
+        dayOrder: this.state.digestOrder,
+        spendingMode: this.state.digestSpendingMode,
+        sectionTags: this.state.digestSectionTags,
+      },
+    );
+
+    this.state.digestLastOutput = output;
+    this.state.digestLastCalendar = calendar;
+
+    this.dom.digestComputedTitlePill.textContent = calendar.titleWithEmoji;
+    this.dom.digestStatsPill.textContent = `${stats.entryCount} notes · Spending ${stats.spendingTotalFormatted}`;
+    this.dom.digestRangeCaption.textContent = `${calendar.dateRange} · Q${calendar.quarter} (${calendar.weekOfQuarter}/${calendar.quarterWeeks})`;
+    this.dom.digestOutputRaw.value = output;
+    this.dom.digestOutputPreview.innerHTML = this._renderDigestHtmlPreview(output, this.state.digestFormat);
+  }
+
+  _renderDigestHtmlPreview(text, format) {
+    const lines = String(text || '').replace(/\r\n/g, '\n').split('\n');
+    const html = [];
+    let listDepth = 0;
+
+    const closeLists = (targetDepth = 0) => {
+      while (listDepth > targetDepth) {
+        html.push('</ul>');
+        listDepth -= 1;
+      }
+    };
+
+    const formatInline = (raw) => {
+      let s = escapeHtml(raw);
+      // TiddlyWiki yellow highlight @@background-color:yellow;...@@ or Markdown ==...==
+      s = s.replace(/@@background-color:yellow;([\s\S]*?)@@/g, '<mark>$1</mark>');
+      s = s.replace(/==([^=]+)==/g, '<mark>$1</mark>');
+      // Markdown & TiddlyWiki links
+      s = s.replace(
+        /\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g,
+        '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>',
+      );
+      s = s.replace(
+        /\[\[([^|\]]+)\|(https?:\/\/[^\]]+)\]\]/g,
+        '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>',
+      );
+      // Bold (**text** or ''text'')
+      s = s.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+      s = s.replace(/&#39;&#39;([^']+)&#39;&#39;/g, '<strong>$1</strong>');
+      // Inline code pills
+      s = s.replace(/`([^`]+)`/g, '<span class="digest-tag-pill">$1</span>');
+      return s;
+    };
+
+    for (const rawLine of lines) {
+      const trimmed = rawLine.trim();
+
+      // TiddlyWiki header metadata lines
+      if (format === 'tiddlywiki' && /^title:\s*/i.test(trimmed)) {
+        closeLists(0);
+        html.push(`<h1>${escapeHtml(trimmed.replace(/^title:\s*/i, ''))}</h1>`);
+        continue;
+      }
+      if (format === 'tiddlywiki' && /^tags:\s*/i.test(trimmed)) {
+        closeLists(0);
+        const pills = trimmed
+          .replace(/^tags:\s*/i, '')
+          .split(/\s+/)
+          .filter(Boolean)
+          .map((t) => `<span class="digest-tag-pill">${escapeHtml(t)}</span>`)
+          .join('');
+        html.push(`<p>${pills}</p>`);
+        continue;
+      }
+      if (format === 'tiddlywiki' && /^type:\s*/i.test(trimmed)) {
+        continue;
+      }
+
+      if (!trimmed) {
+        closeLists(0);
+        continue;
+      }
+      if (/^---+$/.test(trimmed)) {
+        closeLists(0);
+        html.push('<hr>');
+        continue;
+      }
+      if (trimmed.startsWith('# ')) {
+        closeLists(0);
+        html.push(`<h1>${formatInline(trimmed.slice(2))}</h1>`);
+        continue;
+      }
+      if (trimmed.startsWith('## ')) {
+        closeLists(0);
+        html.push(`<h2>${formatInline(trimmed.slice(3))}</h2>`);
+        continue;
+      }
+
+      // Bullet detection (* / ** for TiddlyWiki or indented - for Markdown)
+      const twBullet = format === 'tiddlywiki' ? rawLine.match(/^(\*+)\s+(.*)$/) : null;
+      const mdBullet = rawLine.match(/^(\s*)[-*]\s+(.*)$/);
+      if (twBullet || mdBullet) {
+        const depth = twBullet
+          ? Math.min(4, twBullet[1].length)
+          : Math.min(4, Math.floor(mdBullet[1].length / 2) + 1);
+        const content = twBullet ? twBullet[2] : mdBullet[2];
+        while (listDepth < depth) {
+          html.push('<ul>');
+          listDepth += 1;
+        }
+        closeLists(depth);
+        html.push(`<li>${formatInline(content)}</li>`);
+        continue;
+      }
+
+      closeLists(0);
+      html.push(`<p>${formatInline(trimmed)}</p>`);
+    }
+
+    closeLists(0);
+    return html.join('\n');
+  }
+
+  async _copyDigestOutput() {
+    const text = this.state.digestLastOutput;
+    if (!text) return;
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+      } else {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        ta.remove();
+      }
+      this.showToast('Copied Weekly Digest to clipboard');
+    } catch {
+      this.showToast('Unable to copy digest');
+    }
+  }
+
+  _downloadDigestOutput() {
+    const text = this.state.digestLastOutput;
+    const cal = this.state.digestLastCalendar || computeWeekCalendarMeta(this.state.digestDate);
+    const ext = this.state.digestFormat === 'tiddlywiki' ? 'tid' : 'md';
+    const filename = `week-of-${cal.monDate}-w${cal.weekOfYear}.${ext}`;
+    const blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    this.showToast(`Downloaded ${filename}`);
+  }
+
+  async _saveDigestAsNote() {
+    const text = this.state.digestLastOutput;
+    if (!text) return;
+    const cal = this.state.digestLastCalendar || computeWeekCalendarMeta(this.state.digestDate);
+    try {
+      const digestTagRes = await this.sheetsAdapter.createTag('digest/weekly');
+      const yearTagRes = await this.sheetsAdapter.createTag(cal.yearTag);
+      await this.sheetsAdapter.createEntry({
+        bodyRaw: text,
+        tagIds: [digestTagRes.tag?.id, yearTagRes.tag?.id].filter(Boolean),
+        isTask: false,
+        isHighlighted: false,
+      });
+      this.dom.digestModal.classList.add('hidden');
+      await this._loadTags();
+      await this._loadEntries({ reset: true, scrollToBottom: true });
+      this.showToast(`Saved "${cal.title}" to #digest/weekly`);
+    } catch (err) {
+      this.showToast(err?.message || 'Failed to save digest as note');
+    }
   }
 
   _openPinModal(errorMessage = '') {
@@ -416,7 +1194,10 @@ class ThreadLogCompanionApp {
     this.dom.pinSubmitBtn.disabled = true;
     this.dom.pinError.classList.add('hidden');
     try {
-      await this.adapter.pair(pin);
+      this.connectionMode = 'lan';
+      this.adapter = this.lanAdapter;
+      this._updateStage3Chrome();
+      await this.lanAdapter.pair(pin);
       this._closePinModal();
       await this._loadInitialData();
       this._connectSse();
@@ -465,7 +1246,12 @@ class ThreadLogCompanionApp {
     this.state.selectedIds.clear();
     this._setSseStatus('disconnected');
     this._renderAll();
-    this._openPinModal('Disconnected. Enter the Pairing PIN to reconnect.');
+    if (this.connectionMode === 'lan') {
+      this._openPinModal('Disconnected. Enter the Pairing PIN to reconnect.');
+    } else {
+      this._updateStage3Chrome();
+      await this._openStage3ConnectModal();
+    }
   }
 
   /* ==================== SSE Live Sync ==================== */
@@ -479,7 +1265,11 @@ class ThreadLogCompanionApp {
           this._refreshSilent();
         }, 220);
       },
-      (status) => this._setSseStatus(status),
+      (status) => {
+        if (this.connectionMode === 'lan') {
+          this._setSseStatus(status);
+        }
+      },
     );
   }
 
@@ -497,7 +1287,7 @@ class ThreadLogCompanionApp {
   _setSseStatus(status) {
     this.state.sseStatus = status;
     const pill = this.dom.sseStatusPill;
-    pill.classList.remove('status-live', 'status-reconnecting', 'status-disconnected');
+    pill.classList.remove('status-live', 'status-reconnecting', 'status-disconnected', 'status-conflict');
     if (status === 'live') {
       pill.classList.add('status-live');
       this.dom.sseStatusLabel.textContent = 'Live';
@@ -2267,6 +3057,213 @@ class ThreadLogCompanionApp {
     });
     d.tagPickerApplyBtn.addEventListener('click', () => this._applyTagPicker());
 
+    // Stage 3 Header & Sidebar tools
+    d.digestOpenBtn?.addEventListener('click', () => this._openDigestModal());
+    d.sidebarDigestBtn?.addEventListener('click', () => this._openDigestModal());
+    d.cloudSyncNowBtn?.addEventListener('click', () => this._handleManualCloudSync());
+    d.backupToolsBtn?.addEventListener('click', () => d.backupModal?.classList.remove('hidden'));
+    d.sseStatusPill?.addEventListener('click', () => {
+      if (this.state.pendingConflictDiff) {
+        this._openConflictModal(this.state.pendingConflictDiff);
+      } else if (this.connectionMode === 'cloud' && this.sheetsAdapter.mode === 'cloud') {
+        this._handleManualCloudSync();
+      }
+    });
+
+    // Stage 3 Connect Modal tabs & actions
+    document.querySelectorAll('[data-connect-tab]').forEach((btn) => {
+      btn.addEventListener('click', () => this._selectConnectTab(btn.dataset.connectTab));
+    });
+    d.cloudConnectForm?.addEventListener('submit', (e) => this._handleCloudConnectSubmit(e));
+    d.copyOriginBtn?.addEventListener('click', async () => {
+      const origin = window.location.origin;
+      try {
+        await navigator.clipboard?.writeText(origin);
+        this.showToast(`Copied ${origin}`);
+      } catch {
+        this.showToast(origin);
+      }
+    });
+    d.offlineResumeBtn?.addEventListener('click', () => this._enterOfflineWorkspace('resume'));
+    d.offlineSampleBtn?.addEventListener('click', () => this._enterOfflineWorkspace('sample'));
+    d.offlineFreshBtn?.addEventListener('click', () => this._enterOfflineWorkspace('fresh'));
+    d.connectImportFileInput?.addEventListener('change', () => {
+      const file = d.connectImportFileInput.files?.[0];
+      if (file) this._enterOfflineWorkspace('import', file);
+      d.connectImportFileInput.value = '';
+    });
+    d.switchToPinBtn?.addEventListener('click', () => {
+      this._closeStage3ConnectModal();
+      this._openPinModal();
+    });
+
+    // Stage 3 Backup Modal export / import
+    d.backupModal?.addEventListener('click', (e) => {
+      const exportBtn = e.target.closest('[data-export-format]');
+      if (exportBtn) {
+        this._handleExportBackup(exportBtn.dataset.exportFormat);
+      }
+    });
+    d.backupImportFileInput?.addEventListener('change', () => {
+      const file = d.backupImportFileInput.files?.[0];
+      if (file) this._handleBackupModalImport(file);
+    });
+
+    // Stage 3 Sync Conflict Modal
+    d.conflictKeepAllLocal?.addEventListener('click', () => {
+      for (const c of this.state.pendingConflictDiff?.conflicts || []) {
+        this.state.conflictResolutions[c.diffKey] = 'KEEP_LOCAL';
+      }
+      this._renderConflictList();
+    });
+    d.conflictKeepAllRemote?.addEventListener('click', () => {
+      for (const c of this.state.pendingConflictDiff?.conflicts || []) {
+        this.state.conflictResolutions[c.diffKey] = 'KEEP_REMOTE';
+      }
+      this._renderConflictList();
+    });
+    d.conflictKeepAllBoth?.addEventListener('click', () => {
+      for (const c of this.state.pendingConflictDiff?.conflicts || []) {
+        this.state.conflictResolutions[c.diffKey] = 'KEEP_BOTH';
+      }
+      this._renderConflictList();
+    });
+    d.conflictList?.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-conflict-pick]');
+      if (!btn) return;
+      this.state.conflictResolutions[btn.dataset.conflictFor] = btn.dataset.conflictPick;
+      this._renderConflictList();
+    });
+    d.conflictApplyBtn?.addEventListener('click', () => this._applyConflictResolutions());
+
+    // Stage 3 Weekly Digest Summary Studio
+    d.digestPrevWeekBtn?.addEventListener('click', () => {
+      this.state.digestDate = shiftDateYmd(this.state.digestDate, -7);
+      d.digestDateInput.value = this.state.digestDate;
+      this._refreshDigestOutput();
+    });
+    d.digestNextWeekBtn?.addEventListener('click', () => {
+      this.state.digestDate = shiftDateYmd(this.state.digestDate, 7);
+      d.digestDateInput.value = this.state.digestDate;
+      this._refreshDigestOutput();
+    });
+    d.digestThisWeekBtn?.addEventListener('click', () => {
+      this.state.digestDate = getLocalDateKey(Date.now());
+      d.digestDateInput.value = this.state.digestDate;
+      this._refreshDigestOutput();
+    });
+    d.digestDateInput?.addEventListener('change', () => {
+      if (d.digestDateInput.value) {
+        this.state.digestDate = d.digestDateInput.value;
+        this._refreshDigestOutput();
+      }
+    });
+    d.digestTemplateSelect?.addEventListener('change', () => {
+      const id = d.digestTemplateSelect.value;
+      const found = this._getAllDigestTemplates().find((t) => t.id === id);
+      if (found) {
+        this.state.digestTemplateId = found.id;
+        this.state.digestTemplateText = found.content;
+        this.state.digestFormat = found.format || 'markdown';
+        d.digestTemplateInput.value = found.content;
+        d.digestFormatSelect.value = this.state.digestFormat;
+        this._renderDigestTemplateOptions();
+        this._refreshDigestOutput();
+      }
+    });
+    d.digestFormatSelect?.addEventListener('change', () => {
+      this.state.digestFormat = d.digestFormatSelect.value;
+      this._refreshDigestOutput();
+    });
+    d.digestOrderSelect?.addEventListener('change', () => {
+      this.state.digestOrder = d.digestOrderSelect.value;
+      this._refreshDigestOutput();
+    });
+    d.digestSpendingSelect?.addEventListener('change', () => {
+      this.state.digestSpendingMode = d.digestSpendingSelect.value;
+      this._refreshDigestOutput();
+    });
+    d.digestTemplateInput?.addEventListener('input', () => {
+      this.state.digestTemplateText = d.digestTemplateInput.value;
+      this._refreshDigestOutput();
+    });
+    d.digestUploadTemplateInput?.addEventListener('change', async () => {
+      const file = d.digestUploadTemplateInput.files?.[0];
+      if (!file) return;
+      try {
+        const text = await file.text();
+        this.state.digestTemplateText = text;
+        d.digestTemplateInput.value = text;
+        if (file.name.toLowerCase().endsWith('.tid')) {
+          this.state.digestFormat = 'tiddlywiki';
+          d.digestFormatSelect.value = 'tiddlywiki';
+        }
+        await this._refreshDigestOutput();
+        this.showToast(`Loaded template "${file.name}"`);
+      } catch {
+        this.showToast('Unable to read template file');
+      } finally {
+        d.digestUploadTemplateInput.value = '';
+      }
+    });
+    d.digestSaveTemplateBtn?.addEventListener('click', () => {
+      const name = window.prompt('Save template as:', 'My Weekly Digest');
+      if (!name || !name.trim()) return;
+      const saved = saveCustomDigestTemplate({
+        name: name.trim(),
+        format: this.state.digestFormat,
+        content: this.state.digestTemplateText,
+      });
+      this.state.digestTemplateId = saved.id;
+      this._renderDigestTemplateOptions();
+      this.showToast(`Saved template "${saved.name}"`);
+    });
+    d.digestDeleteTemplateBtn?.addEventListener('click', () => {
+      deleteCustomDigestTemplate(this.state.digestTemplateId);
+      const fallback = BUILTIN_DIGEST_TEMPLATES[0];
+      this.state.digestTemplateId = fallback.id;
+      this.state.digestTemplateText = fallback.content;
+      this.state.digestFormat = fallback.format;
+      d.digestTemplateInput.value = fallback.content;
+      d.digestFormatSelect.value = fallback.format;
+      this._renderDigestTemplateOptions();
+      this._refreshDigestOutput();
+      this.showToast('Deleted custom template');
+    });
+    d.digestTagRulesToggle?.addEventListener('click', () => {
+      const opening = d.digestTagRulesPanel.classList.contains('hidden');
+      d.digestTagRulesPanel.classList.toggle('hidden', !opening);
+      d.digestTagRulesToggle.setAttribute('aria-expanded', String(opening));
+    });
+    [
+      d.ruleTagsTopics,
+      d.ruleTagsChats,
+      d.ruleTagsReading,
+      d.ruleTagsWins,
+      d.ruleTagsTil,
+      d.ruleTagsSpending,
+    ].forEach((input) => {
+      input?.addEventListener('input', () => {
+        this._readDigestRuleInputs();
+        this._refreshDigestOutput();
+      });
+    });
+    d.digestTokensToggle?.addEventListener('click', () => {
+      d.digestAllTokens.classList.toggle('hidden');
+    });
+    const handleTokenInsertClick = (e) => {
+      const btn = e.target.closest('[data-insert-token]');
+      if (!btn) return;
+      this._insertDigestToken(btn.dataset.insertToken);
+    };
+    d.digestQuickTokens?.addEventListener('click', handleTokenInsertClick);
+    d.digestAllTokens?.addEventListener('click', handleTokenInsertClick);
+    d.digestViewRawBtn?.addEventListener('click', () => this._setDigestViewMode('raw'));
+    d.digestViewPreviewBtn?.addEventListener('click', () => this._setDigestViewMode('preview'));
+    d.digestCopyBtn?.addEventListener('click', () => this._copyDigestOutput());
+    d.digestDownloadBtn?.addEventListener('click', () => this._downloadDigestOutput());
+    d.digestSaveNoteBtn?.addEventListener('click', () => this._saveDigestAsNote());
+
     // Lightbox & generic modal close
     d.lightboxCloseBtn.addEventListener('click', () => d.lightboxModal.classList.add('hidden'));
     d.lightboxModal.addEventListener('click', (e) => {
@@ -2279,11 +3276,13 @@ class ThreadLogCompanionApp {
       });
     });
 
-    [d.colorPickerModal, d.tagPickerModal, d.batchTodoModal].forEach((modal) => {
-      modal.addEventListener('click', (e) => {
-        if (e.target === modal) modal.classList.add('hidden');
-      });
-    });
+    [d.colorPickerModal, d.tagPickerModal, d.batchTodoModal, d.digestModal, d.backupModal, d.conflictModal].forEach(
+      (modal) => {
+        modal?.addEventListener('click', (e) => {
+          if (e.target === modal) modal.classList.add('hidden');
+        });
+      },
+    );
 
     // Dismiss context menu & modals on global click / Esc
     document.addEventListener('click', (e) => {
@@ -2298,6 +3297,9 @@ class ThreadLogCompanionApp {
         d.colorPickerModal.classList.add('hidden');
         d.tagPickerModal.classList.add('hidden');
         d.batchTodoModal.classList.add('hidden');
+        d.digestModal?.classList.add('hidden');
+        d.backupModal?.classList.add('hidden');
+        d.conflictModal?.classList.add('hidden');
         if (this.state.selectedIds.size > 0) {
           this.clearSelection();
         }

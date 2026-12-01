@@ -1,0 +1,61 @@
+name: Deploy ThreadLog Web (Stage 3) to GitHub Pages
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'android_journal/companion_web/**'
+      - '.github/workflows/companion-web-pages.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages-threadlog-web
+  cancel-in-progress: false
+
+jobs:
+  test-and-stage:
+    name: Verify Web Tests & Stage Artifact
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Run Companion & Stage 3 Web Unit Tests
+        run: node --test android_journal/companion_web/test/companion_web.test.mjs
+
+      - name: Stage static site under /android_journal/ (excluding unit tests)
+        run: |
+          mkdir -p _site/android_journal
+          cp -R android_journal/companion_web/* _site/android_journal/
+          rm -rf _site/android_journal/test
+          touch _site/.nojekyll
+
+      - name: Configure GitHub Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload Pages Artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+  deploy:
+    name: Deploy to GitHub Pages
+    needs: test-and-stage
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}android_journal/
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

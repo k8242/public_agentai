@@ -68,6 +68,27 @@ To enable optional two-way Google Sheets + `ThreadLog_Media/` Drive backup:
    ```
    or via the `GOOGLE_WEB_CLIENT_ID` environment variable. Gradle injects this value into `BuildConfig.GOOGLE_WEB_CLIENT_ID` and defaults safely to `""` on fresh clones and CI.
 
+## Stage 3: Standalone Cloud Web App & Weekly Digest (`companion_web/`)
+
+The zero-build ES2022 web client in [`companion_web/`](companion_web/) powers both Stage 1 (served from the phone over Wi-Fi) and **Stage 3** (standalone PWA hosted on **GitHub Pages** or `http://localhost`):
+
+- **Google Sheets & Drive Cloud Sync**: Uses browser Google Identity Services (`drive.file` scope) with your **same Google Cloud Project's Web OAuth Client ID**, auto-discovers `ThreadLog Backup` & `ThreadLog_Media/`, and performs pull-before-push 3-way conflict detection (`Keep Web` / `Keep Sheet` / `Keep Both`).
+- **Authorized JavaScript Origins**: In Google Cloud Console → **Credentials** → your Web OAuth Client ID, add the origin where you host the web app (for example `https://k8242.github.io` and/or `http://localhost:8080`). Note that `file://` URLs are blocked by Google OAuth.
+- **Offline / Local Workspace Mode**: Works with zero cloud setup via browser IndexedDB and full `.zip` (JSON + Media), `.xlsx`, `.csv`, and `.json` import/export (plus a 1-click Sample Week demo).
+- **Weekly Digest Summary Studio** *(Stage 3 Web App)*: Populates customizable Markdown or TiddlyWiki (`.tid`) templates for any Mon–Sun week with automatic title formatting (`Week of YYYY-MM-DD (weekOfYear: weekOfQuarter/13)`), daily Topics, Chats/Shares, Reading/Media & bookmarks, Wins, TIL, Spending total + per-day breakdown, emoji tracker counts (`☕x4 🍷 🍶`), and threaded daily logs.
+
+Run locally and test from the repo root:
+
+```bash
+# Run Stage 1 + Stage 3 web unit tests (Node >= 20)
+node --test android_journal/companion_web/test/companion_web.test.mjs
+
+# Serve Stage 3 locally on http://localhost:8080
+python3 -m http.server 8080 --directory android_journal/companion_web
+```
+
+GitHub Actions workflow [`.github/workflows/companion-web-pages.yml`](../.github/workflows/companion-web-pages.yml) runs the web unit test suite and deploys `android_journal/companion_web/` to **GitHub Pages** at `https://k8242.github.io/public_agentai/android_journal/` on pushes to `main`.
+
 ## Public-Repository Security Notice
 
 `k8242/public_agentai` is a **public repository**. **NEVER** commit `local.properties`, `google-services.json`, `client_secret*.json`, `.keystore`/`.jks`/`.p12`/`.pem` files, signing properties, or personal OAuth client IDs/secrets. All of these patterns are excluded by `android_journal/.gitignore`.

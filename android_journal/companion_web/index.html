@@ -4,7 +4,11 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="color-scheme" content="light dark">
-  <title>ThreadLog Companion</title>
+  <meta name="theme-color" content="#0d9488">
+  <meta name="description" content="ThreadLog Web — Offline-first chat-stream journal with Google Sheets &amp; Drive sync, local backups, and template-driven weekly digests.">
+  <title>ThreadLog Web</title>
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="icon" type="image/svg+xml" href="./assets/icon.svg">
   <link rel="stylesheet" href="./styles.css">
 </head>
 <body>
@@ -29,7 +33,7 @@
           </span>
           <div class="header-title-group">
             <h1 id="view-title" class="view-title">All Notes</h1>
-            <span id="view-subtitle" class="view-subtitle">ThreadLog Companion</span>
+            <span id="view-subtitle" class="view-subtitle">ThreadLog Web</span>
           </div>
         </div>
       </div>
@@ -52,7 +56,18 @@
       </div>
 
       <div class="header-right">
-        <span id="sse-status-pill" class="status-pill status-disconnected" title="Real-time sync status">
+        <button id="digest-open-btn" class="btn btn-secondary btn-sm stage3-only hidden" type="button" title="Generate template-populated Weekly Digest">
+          <span aria-hidden="true">📅</span>
+          <span class="btn-hide-xs">Digest</span>
+        </button>
+        <button id="cloud-sync-now-btn" class="btn btn-ghost btn-sm stage3-cloud-only hidden" type="button" title="Sync now with Google Sheets">
+          <span class="sync-glyph" aria-hidden="true">↻</span>
+          <span class="btn-hide-xs">Sync</span>
+        </button>
+        <button id="backup-tools-btn" class="btn btn-ghost btn-sm stage3-only hidden" type="button" title="Import or export local backup (.zip, .xlsx, .csv, .json)">
+          <span class="btn-hide-xs">Backup</span>
+        </button>
+        <span id="sse-status-pill" class="status-pill status-disconnected" title="Sync connection status" role="button" tabindex="0">
           <span class="status-dot"></span>
           <span id="sse-status-label">Offline</span>
         </span>
@@ -65,7 +80,7 @@
             <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>
           </svg>
         </button>
-        <button id="disconnect-btn" class="btn btn-ghost btn-sm" type="button" title="Disconnect session">Disconnect</button>
+        <button id="disconnect-btn" class="btn btn-ghost btn-sm" type="button" title="Disconnect or switch workspace">Disconnect</button>
       </div>
     </header>
 
@@ -119,6 +134,30 @@
             </span>
             <span id="nav-count-archived" class="nav-badge">0</span>
           </button>
+
+          <button id="sidebar-digest-btn" class="nav-item nav-item-tool stage3-only hidden" type="button">
+            <span class="nav-item-label">
+              <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+                <rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect>
+                <line x1="16" y1="2" x2="16" y2="6"></line>
+                <line x1="8" y1="2" x2="8" y2="6"></line>
+                <line x1="3" y1="10" x2="21" y2="10"></line>
+              </svg>
+              <span>Weekly Digest</span>
+            </span>
+            <span class="nav-badge badge-subtle">Template</span>
+          </button>
+
+          <a id="sidebar-open-sheet-link" class="nav-item nav-item-link stage3-cloud-only hidden" href="#" target="_blank" rel="noopener noreferrer">
+            <span class="nav-item-label">
+              <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+                <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path>
+                <polyline points="15 3 21 3 21 9"></polyline>
+                <line x1="10" y1="14" x2="21" y2="3"></line>
+              </svg>
+              <span>Open Google Sheet</span>
+            </span>
+          </a>
         </nav>
 
         <div class="sidebar-divider"></div>
@@ -379,6 +418,284 @@
             <button class="btn btn-secondary btn-sm priority-btn-low" data-batch-priority="LOW" type="button">Low</button>
             <button class="btn btn-secondary btn-sm priority-btn-none" data-batch-priority="NONE" type="button">None</button>
           </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Stage 3 Standalone Cloud & Offline Connection Modal -->
+  <div id="stage3-connect-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="stage3-connect-title">
+    <div class="modal-card modal-lg">
+      <div class="connect-hero">
+        <div class="pin-logo" aria-hidden="true">
+          <svg viewBox="0 0 28 28" width="34" height="34" fill="none">
+            <rect x="2" y="2" width="24" height="24" rx="7" fill="currentColor" opacity="0.14"></rect>
+            <path d="M8 9.5h12M8 14h8.5M8 18.5h5.5" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"></path>
+            <circle cx="19.5" cy="18.5" r="2.2" fill="currentColor"></circle>
+          </svg>
+        </div>
+        <div>
+          <h2 id="stage3-connect-title" class="modal-title">ThreadLog Standalone Web App</h2>
+          <p class="modal-subtitle">Sync directly with your Google Sheets &amp; Drive backup, or work completely offline with local backups.</p>
+        </div>
+      </div>
+
+      <div class="connect-tabs" role="tablist" aria-label="Connection mode">
+        <button id="connect-tab-cloud" class="connect-tab active" data-connect-tab="cloud" type="button" role="tab" aria-selected="true">Google Sheets Cloud</button>
+        <button id="connect-tab-offline" class="connect-tab" data-connect-tab="offline" type="button" role="tab" aria-selected="false">Local / Offline File</button>
+        <button id="connect-tab-lan" class="connect-tab" data-connect-tab="lan" type="button" role="tab" aria-selected="false">Wi-Fi Phone (PIN)</button>
+      </div>
+
+      <!-- Cloud Tab -->
+      <div id="connect-pane-cloud" class="connect-pane">
+        <div id="file-protocol-warning" class="callout-warning hidden">
+          Google OAuth requires an <code>https://</code> or <code>http://localhost</code> origin (not <code>file://</code>).
+          Run <code>python3 -m http.server 8080</code> inside <code>companion_web/</code> or use the <strong>Local / Offline File</strong> tab below.
+        </div>
+
+        <form id="cloud-connect-form" class="connect-form">
+          <label class="field-group">
+            <span class="field-label">Google OAuth Web Client ID</span>
+            <input
+              id="cloud-client-id-input"
+              class="text-input"
+              type="text"
+              placeholder="1234567890-abc...apps.googleusercontent.com"
+              autocomplete="off"
+              required
+            >
+            <span class="field-hint">
+              Use the Web Client ID from the same Google Cloud Project as Android ThreadLog (<code>drive.file</code> scope only — stored locally in your browser).
+            </span>
+          </label>
+
+          <label class="field-group">
+            <span class="field-label">Spreadsheet ID <span class="field-optional">(optional — auto-discovers "ThreadLog Backup")</span></span>
+            <input
+              id="cloud-sheet-id-input"
+              class="text-input"
+              type="text"
+              placeholder="Leave blank to find or create ThreadLog Backup"
+              autocomplete="off"
+            >
+          </label>
+
+          <div class="origin-helper-box">
+            <div class="origin-helper-row">
+              <span class="origin-helper-label">Authorized JavaScript Origin:</span>
+              <code id="cloud-origin-value" class="origin-code"></code>
+              <button id="copy-origin-btn" class="btn-inline" type="button">Copy</button>
+            </div>
+            <div class="origin-helper-links">
+              <a href="https://console.cloud.google.com/apis/credentials" target="_blank" rel="noopener noreferrer">Open Google Cloud Credentials ↗</a>
+              <span>·</span>
+              <a href="https://console.cloud.google.com/auth/scopes" target="_blank" rel="noopener noreferrer">OAuth Data Access ↗</a>
+            </div>
+          </div>
+
+          <p id="cloud-connect-error" class="form-error hidden" role="alert"></p>
+
+          <div class="connect-actions">
+            <button id="cloud-connect-btn" class="btn btn-primary btn-full" type="submit">Connect Google Account &amp; Sync</button>
+          </div>
+        </form>
+      </div>
+
+      <!-- Offline Tab -->
+      <div id="connect-pane-offline" class="connect-pane hidden">
+        <div id="offline-resume-box" class="offline-resume-box hidden">
+          <div>
+            <strong>Saved Local Workspace Found</strong>
+            <p class="field-hint">Continue where you left off in this browser's IndexedDB storage.</p>
+          </div>
+          <button id="offline-resume-btn" class="btn btn-primary btn-sm" type="button">Resume Workspace</button>
+        </div>
+
+        <label class="dropzone-card" for="connect-import-file-input">
+          <input id="connect-import-file-input" type="file" accept=".zip,.xlsx,.csv,.json" hidden>
+          <span class="dropzone-icon" aria-hidden="true">📦</span>
+          <strong>Open ThreadLog Backup File</strong>
+          <span class="field-hint">Supports Android ThreadLog <code>.zip</code> (JSON + Media), <code>.xlsx</code>, <code>.csv</code>, or <code>.json</code></span>
+        </label>
+
+        <div class="offline-quick-row">
+          <button id="offline-sample-btn" class="btn btn-secondary btn-sm" type="button">Load Sample Week (Demo + Digest)</button>
+          <button id="offline-fresh-btn" class="btn btn-ghost btn-sm" type="button">Start Empty Local Journal</button>
+        </div>
+        <p id="offline-connect-error" class="form-error hidden" role="alert"></p>
+      </div>
+
+      <!-- Stage 1 LAN Phone Tab -->
+      <div id="connect-pane-lan" class="connect-pane hidden">
+        <p class="field-hint">
+          If you opened this app from your Android phone's Wi-Fi Companion server, click below to enter the 6-digit Pairing PIN.
+        </p>
+        <div class="connect-actions">
+          <button id="switch-to-pin-btn" class="btn btn-secondary btn-full" type="button">Enter 6-Digit Phone Pairing PIN</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Weekly Digest Summary Studio Modal (Stage 3) -->
+  <div id="digest-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="digest-modal-title">
+    <div class="modal-card modal-xl digest-modal-card">
+      <div class="modal-header digest-header">
+        <div class="digest-header-left">
+          <h2 id="digest-modal-title" class="modal-title">Weekly Digest Summary</h2>
+          <span id="digest-computed-title-pill" class="digest-title-pill">📅 Week of —</span>
+          <span id="digest-stats-pill" class="digest-stats-pill">0 notes · $0.00</span>
+        </div>
+        <button class="icon-btn-sm" data-close-modal="digest-modal" type="button" aria-label="Close">&times;</button>
+      </div>
+
+      <!-- Controls Bar -->
+      <div class="digest-controls">
+        <div class="digest-control-group">
+          <button id="digest-prev-week-btn" class="btn btn-secondary btn-xs" type="button" title="Previous week">◀ Prev</button>
+          <input id="digest-date-input" class="digest-date-input" type="date" aria-label="Pick any date in target week">
+          <button id="digest-this-week-btn" class="btn btn-ghost btn-xs" type="button">This Week</button>
+          <button id="digest-next-week-btn" class="btn btn-secondary btn-xs" type="button" title="Next week">Next ▶</button>
+        </div>
+
+        <div class="digest-control-group">
+          <select id="digest-template-select" class="filter-select" aria-label="Select digest template"></select>
+          <select id="digest-format-select" class="filter-select" aria-label="Output format">
+            <option value="markdown">Markdown (.md)</option>
+            <option value="tiddlywiki">TiddlyWiki (.tid)</option>
+          </select>
+          <select id="digest-order-select" class="filter-select" aria-label="Day order">
+            <option value="desc">Days: Sun → Mon</option>
+            <option value="asc">Days: Mon → Sun</option>
+          </select>
+          <select id="digest-spending-select" class="filter-select" aria-label="Spending detection">
+            <option value="auto">Spending: Auto ($)</option>
+            <option value="tags_only">Spending: #spending tags</option>
+          </select>
+        </div>
+
+        <div class="digest-control-group">
+          <label class="btn btn-ghost btn-xs file-btn-label" title="Upload a custom template file (.md, .txt, .tid)">
+            <input id="digest-upload-template-input" type="file" accept=".md,.txt,.tid,.markdown" hidden>
+            <span>Upload Template</span>
+          </label>
+          <button id="digest-save-template-btn" class="btn btn-ghost btn-xs" type="button" title="Save current template locally">Save Template</button>
+          <button id="digest-delete-template-btn" class="btn btn-ghost btn-xs hidden" type="button" title="Delete selected custom template">Delete</button>
+          <button id="digest-tag-rules-toggle" class="btn btn-ghost btn-xs" type="button" aria-expanded="false">Tag Rules ▾</button>
+        </div>
+      </div>
+
+      <!-- Optional Customizable Section Tag Rules Drawer -->
+      <div id="digest-tag-rules-panel" class="digest-tag-rules hidden">
+        <div class="digest-rule-grid">
+          <label class="rule-field"><span>Topics tags</span><input id="rule-tags-topics" type="text" placeholder="thoughts, topics, journal"></label>
+          <label class="rule-field"><span>Chats / Shares</span><input id="rule-tags-chats" type="text" placeholder="chats, shares"></label>
+          <label class="rule-field"><span>Reading / Media</span><input id="rule-tags-reading" type="text" placeholder="reading, books, media"></label>
+          <label class="rule-field"><span>Wins tags</span><input id="rule-tags-wins" type="text" placeholder="wins, milestone"></label>
+          <label class="rule-field"><span>TIL tags</span><input id="rule-tags-til" type="text" placeholder="til, learned"></label>
+          <label class="rule-field"><span>Spending tags</span><input id="rule-tags-spending" type="text" placeholder="spending, expense, money"></label>
+        </div>
+      </div>
+
+      <!-- Split Workspace: Template Editor | Populated Digest -->
+      <div class="digest-workspace">
+        <div class="digest-pane digest-template-pane">
+          <div class="digest-pane-header">
+            <span class="section-label">Template (editable)</span>
+            <button id="digest-tokens-toggle" class="btn-inline" type="button">All tokens ▾</button>
+          </div>
+          <div id="digest-quick-tokens" class="digest-token-bar" aria-label="Insert template placeholder"></div>
+          <div id="digest-all-tokens" class="digest-all-tokens hidden"></div>
+          <textarea
+            id="digest-template-input"
+            class="digest-textarea"
+            spellcheck="false"
+            aria-label="Digest template source"
+          ></textarea>
+        </div>
+
+        <div class="digest-pane digest-output-pane">
+          <div class="digest-pane-header">
+            <span class="section-label">Populated Digest</span>
+            <div class="digest-view-switch" role="tablist">
+              <button id="digest-view-raw-btn" class="digest-view-tab active" data-digest-view="raw" type="button" role="tab">Raw Text</button>
+              <button id="digest-view-preview-btn" class="digest-view-tab" data-digest-view="preview" type="button" role="tab">Rendered</button>
+            </div>
+          </div>
+          <textarea
+            id="digest-output-raw"
+            class="digest-textarea digest-output-textarea"
+            readonly
+            aria-label="Populated digest raw output"
+          ></textarea>
+          <div id="digest-output-preview" class="digest-rendered-preview hidden"></div>
+        </div>
+      </div>
+
+      <div class="modal-footer digest-footer">
+        <span id="digest-range-caption" class="digest-range-caption">Mon — Sun</span>
+        <div class="digest-footer-actions">
+          <button id="digest-save-note-btn" class="btn btn-secondary btn-sm" type="button" title="Save populated digest as a new #digest note">Save as Note</button>
+          <button id="digest-download-btn" class="btn btn-secondary btn-sm" type="button">Download File</button>
+          <button id="digest-copy-btn" class="btn btn-primary btn-sm" type="button">Copy Digest</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Sync Conflict Resolution Modal (Stage 3 Cloud 3-Way Merge) -->
+  <div id="conflict-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="conflict-modal-title">
+    <div class="modal-card modal-lg">
+      <div class="modal-header">
+        <div>
+          <h2 id="conflict-modal-title" class="modal-title">Resolve Google Sheets Sync Conflicts</h2>
+          <p id="conflict-summary-text" class="modal-subtitle">Both Web and Google Sheets edited the same note(s) since last sync. Choose how to merge each conflict.</p>
+        </div>
+        <button class="icon-btn-sm" data-close-modal="conflict-modal" type="button" aria-label="Close">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div class="conflict-bulk-bar">
+          <button id="conflict-keep-all-local" class="btn btn-secondary btn-xs" type="button">Keep All Web</button>
+          <button id="conflict-keep-all-remote" class="btn btn-secondary btn-xs" type="button">Keep All Sheet</button>
+          <button id="conflict-keep-all-both" class="btn btn-secondary btn-xs" type="button">Keep Both for All</button>
+        </div>
+        <div id="conflict-list" class="conflict-list"></div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-ghost btn-sm" data-close-modal="conflict-modal" type="button">Cancel</button>
+        <button id="conflict-apply-btn" class="btn btn-primary btn-sm" type="button">Apply &amp; Sync</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Stage 3 Backup Import / Export Modal -->
+  <div id="backup-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="backup-modal-title">
+    <div class="modal-card modal-md">
+      <div class="modal-header">
+        <h2 id="backup-modal-title" class="modal-title">Backup &amp; Restore</h2>
+        <button class="icon-btn-sm" data-close-modal="backup-modal" type="button" aria-label="Close">&times;</button>
+      </div>
+      <div class="modal-body backup-modal-body">
+        <div class="backup-section">
+          <span class="section-label">Export Current Workspace</span>
+          <div class="backup-export-grid">
+            <button class="btn btn-secondary btn-sm" data-export-format="zip" type="button">📦 Export .ZIP (JSON + Media)</button>
+            <button class="btn btn-secondary btn-sm" data-export-format="xlsx" type="button">📊 Export .XLSX (3 Tabs)</button>
+            <button class="btn btn-secondary btn-sm" data-export-format="csv" type="button">📄 Export .CSV (Entries)</button>
+            <button class="btn btn-secondary btn-sm" data-export-format="json" type="button">{ } Export .JSON</button>
+          </div>
+        </div>
+        <div class="sidebar-divider"></div>
+        <div class="backup-section">
+          <span class="section-label">Import Backup File (.zip, .xlsx, .csv, .json)</span>
+          <div class="backup-mode-radios">
+            <label><input type="radio" name="backup-import-mode" value="merge" checked> Merge into workspace</label>
+            <label><input type="radio" name="backup-import-mode" value="replace"> Replace workspace</label>
+          </div>
+          <label class="dropzone-card dropzone-compact" for="backup-import-file-input">
+            <input id="backup-import-file-input" type="file" accept=".zip,.xlsx,.csv,.json" hidden>
+            <strong>Choose Backup File to Import</strong>
+          </label>
         </div>
       </div>
     </div>

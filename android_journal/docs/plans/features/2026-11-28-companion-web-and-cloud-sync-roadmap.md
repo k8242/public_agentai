@@ -4,7 +4,7 @@ This roadmap documents all three stages of ThreadLog's multi-device web and clou
 
 1. **Stage 1 (Implemented — `7aca88d`):** Android-hosted **Wi-Fi Companion Server** + **Shared Companion Web UI** (`android_journal/companion_web/`).
 2. **Stage 2 (Implemented):** **Client-Side Web OAuth 2.0 (PKCE)** + **Safe 2-Way Google Sheets & Drive Sync** + **Adaptive Smart Backup Cadence** (hourly while actively in use, daily while inactive) on Android (no Play Services, no backend server).
-3. **Stage 3 (Planned next):** **Standalone Cloud Web App** hosted on **GitHub Pages** (or `http://localhost`) talking directly to Google Sheets & Drive via the exact same shared web frontend.
+3. **Stage 3 (Implemented):** **Standalone Cloud Web App** hosted on **GitHub Pages** (or `http://localhost`) talking directly to Google Sheets & Drive via the exact same shared web frontend, plus offline IndexedDB/file mode and template-populated Weekly Digest Studio.
 
 ---
 
@@ -17,7 +17,7 @@ The Companion Web UI lives in [`android_journal/companion_web/`](../../../compan
   - **Stage 3 (`js/api/sheetsAdapter.js`):** Talks directly from the browser to Google Sheets API v4 + Google Drive API v3 using client-side Google Identity Services (GIS) OAuth tokens (plus local ZIP/XLSX/CSV offline mode).
 - **Web Hosting Model:**
   - **Stage 1:** Served directly from the Android phone over local Wi-Fi (`http://<phone-lan-ip>:8765`).
-  - **Stage 3:** Hosted free over HTTPS on **GitHub Pages** (`https://k8242.github.io/public_agentai/`) via a GitHub Actions static deploy workflow (PWA-installable, Google OAuth-compatible), or run locally via `python3 -m http.server` / `npx serve` on `http://localhost:<port>` (note: `file://` URLs are not permitted by Google OAuth).
+  - **Stage 3:** Hosted free over HTTPS on **GitHub Pages** (`https://k8242.github.io/public_agentai/android_journal/`) via a GitHub Actions static deploy workflow (PWA-installable, Google OAuth-compatible), or run locally via `python3 -m http.server` / `npx serve` on `http://localhost:<port>` (note: `file://` URLs are not permitted by Google OAuth).
 
 ---
 
@@ -105,7 +105,7 @@ The Companion Web UI lives in [`android_journal/companion_web/`](../../../compan
 
 ---
 
-## Stage 3: Standalone Cloud Web App (Google Sheets & Drive Without Phone Server) *(Planned — Not Implemented Yet)*
+## Stage 3: Standalone Cloud Web App (Google Sheets & Drive Without Phone Server) *(Implemented)*
 
 ### 3.1 `GoogleSheetsDriveAdapter` (`android_journal/companion_web/js/api/sheetsAdapter.js`)
 - Implement the same `DataAdapter` contract used by Stage 1's `LanDataAdapter`:
@@ -115,6 +115,6 @@ The Companion Web UI lives in [`android_journal/companion_web/`](../../../compan
   - **Offline Mode:** Local browser import/export of ThreadLog `.zip` (`workbook.json` + `media/`), `.xlsx`, and `.csv` backups (persisted optionally in browser IndexedDB for offline drafting).
 
 ### 3.2 Hosting & Deployment
-- Add a GitHub Actions Pages workflow (`.github/workflows/companion-web-pages.yml`) publishing `android_journal/companion_web/` to **GitHub Pages** (`https://k8242.github.io/public_agentai/`) on pushes to `main`.
+- Add a GitHub Actions Pages workflow (`.github/workflows/companion-web-pages.yml`) publishing `android_journal/companion_web/` to **GitHub Pages** (`https://k8242.github.io/public_agentai/android_journal/`) on pushes to `main`.
 - Add `manifest.webmanifest` + lightweight cache-first service worker (`sw.js`) so the static web app can be installed as a desktop/Chromebook PWA.
 - Document local-origin setup (`http://localhost:5173` / `python3 -m http.server`) and Google Cloud Console authorized JavaScript origins in `android_journal/README.md`.

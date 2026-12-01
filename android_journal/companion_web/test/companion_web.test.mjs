@@ -16,6 +16,41 @@ import {
 } from '../js/ui/format.js';
 import { LAN_TOKEN_STORAGE_KEY, LanDataAdapter } from '../js/api/lanAdapter.js';
 import { AdapterError } from '../js/api/dataAdapter.js';
+import {
+  applySyncMerge,
+  computeCanonicalEntryHash,
+  computeRemoteRowContentHash,
+  computeSyncDiff,
+  computeWorkbookChecksum,
+  entriesToTableRows,
+  generateUuidV7,
+  metaToTableRows,
+  sha256Hex,
+  tableRowsToWorkbook,
+  tagsToTableRows,
+} from '../js/api/workbook.js';
+import {
+  createZipBytes,
+  decodeCsvWorkbook,
+  decodeXlsxWorkbook,
+  decodeZipBackup,
+  encodeCsvWorkbook,
+  encodeXlsxWorkbook,
+  encodeZipBackup,
+  validateSafeZipEntryName,
+} from '../js/api/offlineCodecs.js';
+import { GoogleSheetsDriveAdapter } from '../js/api/sheetsAdapter.js';
+import {
+  BUILTIN_DIGEST_TEMPLATES,
+  computeWeekCalendarMeta,
+  deleteCustomDigestTemplate,
+  extractSpendingFromEntry,
+  formatEmojiTrackerRun,
+  loadCustomDigestTemplates,
+  populateDigestTemplate,
+  saveCustomDigestTemplate,
+  shiftDateYmd,
+} from '../js/ui/digest.js';
 
 describe('format.js', () => {
   it('escapeHtml strictly escapes all dangerous HTML characters', () => {
@@ -565,3 +600,607 @@ describe('LanDataAdapter HTTP + SSE contract', () => {
     assert.equal(received.at(-1).url, '/api/tags/tag_new');
   });
 });
+
+function createStage3MockStorage() {
+  const map = new Map();
+  return {
+    getItem: (k) => (map.has(k) ? map.get(k) : null),
+    setItem: (k, v) => map.set(k, String(v)),
+    removeItem: (k) => map.delete(k),
+  };
+}
+
+describe('Stage 3 workbook.js (Android WorkbookMapper & SyncDiffEngine parity)', () => {
+  it('computes canonical entry hash identically to Android WorkbookMapper.kt', async () => {
+    const expectedCanonical = [
+      'v1',
+      'body=Ship Stage 3 web app',
+      'reply=parent-1',
+      'deleted=false',
+      'visible=projects/threadlog,topics/web',
+      'hidden=',
+      'rejected=',
+      'bookmarks=https://example.com|Example',
+      'media=abc123',
+      'task=TODO',
+      'reactions=👍,🔥',
+      'priority=HIGH',
+      'highlighted=true',
+    ].join('\n');
+
+    const expectedSha = await sha256Hex(expectedCanonical);
+    const directHash = await computeCanonicalEntryHash({
+      bodyRaw: 'Ship Stage 3 web app',
+      replyToId: 'parent-1',
+      isDeleted: false,
+      visibleTagPaths: ['topics/web', 'projects/threadlog'],
+      bookmarkSignatures: ['https://example.com|Example'],
+      attachmentSha256s: ['abc123'],
+      taskStatus: 'TODO',
+      reactions: ['👍', '🔥', '👍'],
+      taskPriority: 'HIGH',
+      isHighlighted: true,
+      isArchived: false,
+    });
+    const rowHash = await computeRemoteRowContentHash({
+      entryId: 'e1',
+      createdAtIso: '2026-11-28T10:00:00-08:00',
+      zoneId: 'America/Los_Angeles',
+      bodyRaw: 'Ship Stage 3 web app',
+      visibleTags: ['topics/web', 'projects/threadlog'],
+      hiddenAutoTags: [],
+      rejectedTags: [],
+      bookmarksPipe: 'https://example.com|Example',
+      mediaDriveIds: ['drv_99:ABC123:image/webp'],
+      replyToId: 'parent-1',
+      updatedAtIso: null,
+      deleted: false,
+      taskStatus: 'TODO',
+      reactions: ['👍', '🔥'],
+      taskPriority: 'HIGH',
+      isHighlighted: true,
+      archivedAtIso: null,
+    });
+
+    assert.equal(directHash, expectedSha);
+    assert.equal(rowHash, expectedSha);
+  });
+
+  it('round-trips 3-tab tables, generates valid UUIDv7, and runs 3-way conflict detection & merge', async () => {
+    const id1 = generateUuidV7(1_764_000_000_000);
+    const id2 = generateUuidV7(1_764_000_001_000);
+    assert.match(id1, /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+    assert.ok(id1 < id2, 'UUIDv7 should be chronologically sortable');
+
+    const entry1 = {
+      entryId: id1,
+      createdAtIso: '2026-11-24T10:00:00-08:00',
+      zoneId: 'America/Los_Angeles',
+      bodyRaw: 'Initial note',
+      visibleTags: ['projects/threadlog'],
+      hiddenAutoTags: [],
+      rejectedTags: [],
+      bookmarksPipe: 'https://example.com|Example',
+      mediaDriveIds: [],
+      replyToId: null,
+      updatedAtIso: null,
+      deleted: false,
+      taskStatus: 'TODO',
+      reactions: ['🔥'],
+      taskPriority: 'MEDIUM',
+      isHighlighted: false,
+      archivedAtIso: null,
+    };
+    const tag1 = {
+      tagId: 'tag-1',
+      fullPath: 'projects/threadlog',
+      leafName: 'threadlog',
+      rootCategory: 'projects',
+      colorToken: 'teal',
+      aliases: ['tl'],
+    };
+
+    const checksum = await computeWorkbookChecksum([entry1], [tag1]);
+    const meta = {
+      schemaVersion: 1,
+      lastExportIso: '2026-11-24T18:00:00Z',
+      deviceId: 'web-test',
+      entryCount: 1,
+      checksum,
+    };
+
+    const restored = await tableRowsToWorkbook({
+      entryRows: entriesToTableRows([entry1]),
+      tagRows: tagsToTableRows([tag1]),
+      metaRows: metaToTableRows(meta),
+    });
+    assert.equal(restored.entries.length, 1);
+    assert.equal(restored.entries[0].bodyRaw, 'Initial note');
+    assert.equal(restored.tags[0].colorToken, 'teal');
+    assert.equal(restored.meta.checksum, checksum);
+
+    // 3-way diff: base hash matches original; both local and remote edited -> CONFLICT
+    const baseHash = await computeRemoteRowContentHash(entry1);
+    const localEdited = { ...entry1, bodyRaw: 'Edited on Web' };
+    const remoteEdited = { ...entry1, bodyRaw: 'Edited on Android' };
+    const remoteNew = { ...entry1, entryId: id2, bodyRaw: 'Added on Android' };
+
+    const diff = await computeSyncDiff({
+      localEntries: [localEdited],
+      localTags: [tag1],
+      lastSyncedHashes: { [id1]: baseHash },
+      remoteWorkbook: { entries: [remoteEdited, remoteNew], tags: [tag1], meta },
+    });
+
+    assert.equal(diff.newItems.length, 1);
+    assert.equal(diff.conflicts.length, 1);
+    assert.equal(diff.conflicts[0].diffKey, id1);
+
+    const mergedBoth = applySyncMerge({
+      localEntries: [localEdited],
+      localTags: [tag1],
+      diff,
+      resolutions: { [id1]: 'KEEP_BOTH' },
+    });
+    assert.equal(mergedBoth.entries.length, 3);
+    assert.ok(mergedBoth.entries.some((e) => e.bodyRaw === 'Edited on Web'));
+    assert.ok(mergedBoth.entries.some((e) => e.bodyRaw === 'Edited on Android'));
+    assert.ok(mergedBoth.entries.some((e) => e.bodyRaw === 'Added on Android'));
+  });
+});
+
+describe('Stage 3 offlineCodecs.js (CSV, ZIP JSON+Media, XLSX)', () => {
+  it('round-trips CSV with embedded commas, quotes, and newlines', async () => {
+    const wb = {
+      entries: [
+        {
+          entryId: 'e-csv-1',
+          createdAtIso: '2026-11-25T09:00:00-08:00',
+          zoneId: 'America/Los_Angeles',
+          bodyRaw: 'Line 1, with "quotes"\nLine 2',
+          visibleTags: ['thoughts', 'projects/threadlog'],
+          hiddenAutoTags: [],
+          rejectedTags: [],
+          bookmarksPipe: '',
+          mediaDriveIds: [],
+          replyToId: null,
+          updatedAtIso: null,
+          deleted: false,
+          taskStatus: 'NONE',
+          reactions: [],
+          taskPriority: 'NONE',
+          isHighlighted: true,
+          archivedAtIso: null,
+        },
+      ],
+      tags: [],
+      meta: { schemaVersion: 1, lastExportIso: '2026-11-25T17:00:00Z', deviceId: 'dev', entryCount: 1, checksum: 'x' },
+    };
+
+    const csv = encodeCsvWorkbook(wb);
+    const decoded = await decodeCsvWorkbook(csv);
+    assert.equal(decoded.entries.length, 1);
+    assert.equal(decoded.entries[0].bodyRaw, 'Line 1, with "quotes"\nLine 2');
+    assert.equal(decoded.entries[0].isHighlighted, true);
+    assert.ok(decoded.tags.some((t) => t.fullPath === 'projects/threadlog'));
+  });
+
+  it('round-trips ZIP (manifest + workbook.json + media) and XLSX (3 sheets), and blocks zip-slip', async () => {
+    assert.throws(() => validateSafeZipEntryName('../evil.txt'), /traversal/i);
+    assert.throws(() => validateSafeZipEntryName('/etc/passwd'), /Unsafe/i);
+
+    const mediaBytes = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 4]);
+    const mediaSha = await sha256Hex(mediaBytes);
+    const wb = {
+      entries: [
+        {
+          entryId: 'e-zip-1',
+          createdAtIso: '2026-11-26T12:00:00-08:00',
+          zoneId: 'America/Los_Angeles',
+          bodyRaw: 'Thanksgiving photo & notes',
+          visibleTags: ['family', 'wins'],
+          hiddenAutoTags: [],
+          rejectedTags: [],
+          bookmarksPipe: 'https://example.org|Example Org',
+          mediaDriveIds: [`media/${mediaSha}.jpg:${mediaSha}:image/jpeg`],
+          replyToId: null,
+          updatedAtIso: null,
+          deleted: false,
+          taskStatus: 'DONE',
+          reactions: ['❤️'],
+          taskPriority: 'HIGH',
+          isHighlighted: false,
+          archivedAtIso: null,
+        },
+      ],
+      tags: [
+        { tagId: 't-fam', fullPath: 'family', leafName: 'family', rootCategory: 'other', colorToken: 'amber', aliases: [] },
+        { tagId: 't-win', fullPath: 'wins', leafName: 'wins', rootCategory: 'other', colorToken: 'emerald', aliases: [] },
+      ],
+      meta: { schemaVersion: 1, lastExportIso: '2026-11-26T20:00:00Z', deviceId: 'dev', entryCount: 1, checksum: 'abc' },
+    };
+
+    const mediaMap = new Map([[mediaSha, { bytes: mediaBytes, mimeType: 'image/jpeg', filename: `media/${mediaSha}.jpg` }]]);
+    const zipBytes = await encodeZipBackup(wb, mediaMap);
+    const decodedZip = await decodeZipBackup(zipBytes);
+    assert.equal(decodedZip.workbook.entries.length, 1);
+    assert.equal(decodedZip.workbook.entries[0].bodyRaw, 'Thanksgiving photo & notes');
+    assert.equal(decodedZip.mediaBySha256.get(mediaSha)?.bytes.length, mediaBytes.length);
+
+    const xlsxBytes = await encodeXlsxWorkbook(wb);
+    const decodedXlsx = await decodeXlsxWorkbook(xlsxBytes);
+    assert.equal(decodedXlsx.entries.length, 1);
+    assert.equal(decodedXlsx.entries[0].bodyRaw, 'Thanksgiving photo & notes');
+    assert.equal(decodedXlsx.entries[0].taskStatus, 'DONE');
+    assert.equal(decodedXlsx.tags.length, 2);
+    assert.equal(decodedXlsx.tags.find((t) => t.fullPath === 'family')?.colorToken, 'amber');
+
+    // Ensure createZipBytes rejects traversal too
+    await assert.rejects(() => createZipBytes([{ name: 'a/../../b', data: 'bad' }]), /traversal/i);
+  });
+});
+
+describe('Stage 3 GoogleSheetsDriveAdapter (Mock Sheets v4 + Drive v3 + Offline)', () => {
+  /** @type {http.Server} */
+  let mockGoogle;
+  let mockBaseUrl = '';
+  let remoteTabs = { Entries: [], TagTree: [], SyncMeta: [] };
+  let uploadedDriveFiles = new Map();
+
+  before(async () => {
+    mockGoogle = http.createServer((req, res) => {
+      const chunks = [];
+      req.on('data', (c) => chunks.push(c));
+      req.on('end', () => {
+        const bodyBuf = Buffer.concat(chunks);
+        const url = new URL(req.url, 'http://127.0.0.1');
+        const pathname = url.pathname;
+        const sendJson = (status, obj) => {
+          res.writeHead(status, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify(obj));
+        };
+
+        if (req.headers.authorization !== 'Bearer g_tok_stage3') {
+          return sendJson(401, { error: { message: 'Unauthorized' } });
+        }
+
+        // Drive: list files (auto-discover ThreadLog Backup or ThreadLog_Media)
+        if (pathname === '/drive/v3/files' && req.method === 'GET') {
+          const q = url.searchParams.get('q') || '';
+          if (q.includes('ThreadLog Backup')) {
+            return sendJson(200, { files: [{ id: 'sheet_123', name: 'ThreadLog Backup' }] });
+          }
+          if (q.includes('ThreadLog_Media')) {
+            return sendJson(200, { files: [{ id: 'folder_media_1', name: 'ThreadLog_Media' }] });
+          }
+          return sendJson(200, { files: [] });
+        }
+
+        // Drive: file active check or media download
+        if (pathname.startsWith('/drive/v3/files/') && req.method === 'GET') {
+          const fileId = decodeURIComponent(pathname.slice('/drive/v3/files/'.length));
+          if (url.searchParams.get('alt') === 'media') {
+            const bytes = uploadedDriveFiles.get(fileId);
+            if (!bytes) return sendJson(404, { error: { message: 'Not found' } });
+            res.writeHead(200, { 'Content-Type': 'image/jpeg' });
+            return res.end(bytes);
+          }
+          return sendJson(200, { id: fileId, trashed: false });
+        }
+
+        // Drive: multipart upload
+        if (pathname === '/upload/drive/v3/files' && req.method === 'POST') {
+          const fileId = `drv_${uploadedDriveFiles.size + 1}`;
+          uploadedDriveFiles.set(fileId, bodyBuf);
+          return sendJson(200, { id: fileId });
+        }
+
+        // Sheets: batchGet
+        if (pathname === '/v4/spreadsheets/sheet_123/values:batchGet' && req.method === 'GET') {
+          return sendJson(200, {
+            valueRanges: [
+              { range: 'Entries!A1:Q100', values: remoteTabs.Entries },
+              { range: 'TagTree!A1:F100', values: remoteTabs.TagTree },
+              { range: 'SyncMeta!A1:G10', values: remoteTabs.SyncMeta },
+            ],
+          });
+        }
+
+        // Sheets: batchClear
+        if (pathname === '/v4/spreadsheets/sheet_123/values:batchClear' && req.method === 'POST') {
+          return sendJson(200, { clearedRanges: [] });
+        }
+
+        // Sheets: batchUpdate
+        if (pathname === '/v4/spreadsheets/sheet_123/values:batchUpdate' && req.method === 'POST') {
+          const payload = JSON.parse(bodyBuf.toString('utf8'));
+          for (const vr of payload.data || []) {
+            const tab = String(vr.range || '').split('!')[0];
+            remoteTabs[tab] = vr.values || [];
+          }
+          return sendJson(200, { totalUpdatedCells: 10 });
+        }
+
+        sendJson(404, { error: { message: `Unhandled mock route: ${req.method} ${pathname}` } });
+      });
+    });
+
+    await new Promise((resolve) => mockGoogle.listen(0, '127.0.0.1', resolve));
+    const addr = mockGoogle.address();
+    mockBaseUrl = `http://127.0.0.1:${addr.port}`;
+  });
+
+  after(async () => {
+    await new Promise((resolve) => mockGoogle.close(resolve));
+  });
+
+  it('connects to Google Sheets, creates/edits entries with inline tags, syncs, detects conflicts, and resolves them', async () => {
+    const initialRow = {
+      entryId: 'e-remote-1',
+      createdAtIso: '2026-11-24T12:00:00-08:00',
+      zoneId: 'America/Los_Angeles',
+      bodyRaw: 'Original note from Android',
+      visibleTags: ['thoughts'],
+      hiddenAutoTags: [],
+      rejectedTags: [],
+      bookmarksPipe: '',
+      mediaDriveIds: [],
+      replyToId: null,
+      updatedAtIso: null,
+      deleted: false,
+      taskStatus: 'NONE',
+      reactions: [],
+      taskPriority: 'NONE',
+      isHighlighted: false,
+      archivedAtIso: null,
+    };
+    const initialTags = [
+      { tagId: 't-th', fullPath: 'thoughts', leafName: 'thoughts', rootCategory: 'other', colorToken: 'sky', aliases: [] },
+    ];
+    const initialChecksum = await computeWorkbookChecksum([initialRow], initialTags);
+    remoteTabs = {
+      Entries: entriesToTableRows([initialRow]),
+      TagTree: tagsToTableRows(initialTags),
+      SyncMeta: metaToTableRows({
+        schemaVersion: 1,
+        lastExportIso: '2026-11-24T20:00:00Z',
+        deviceId: 'android-1',
+        entryCount: 1,
+        checksum: initialChecksum,
+      }),
+    };
+
+    const conflictsReceived = [];
+    const adapter = new GoogleSheetsDriveAdapter({
+      sheetsBaseUrl: mockBaseUrl,
+      driveBaseUrl: mockBaseUrl,
+      storage: createStage3MockStorage(),
+      useIndexedDb: false,
+      gisTokenRequester: async () => ({ accessToken: 'g_tok_stage3', expiresIn: 3600 }),
+      onSyncConflict: (diff) => conflictsReceived.push(diff),
+    });
+
+    const conn = await adapter.connectCloud({ clientId: 'test-client.apps.googleusercontent.com' });
+    assert.equal(conn.spreadsheetId, 'sheet_123');
+    assert.equal(conn.entryCount, 1);
+
+    // Create entry with inline #tag, @person, +project and URL
+    const created = await adapter.createEntry({
+      bodyRaw: 'Meeting with @alice on +threadlog #wins https://example.com/spec',
+      isTask: true,
+      taskPriority: 'HIGH',
+    });
+    assert.equal(created.entry.taskStatus, 'TODO');
+    assert.equal(created.entry.taskPriority, 'HIGH');
+    const createdTagPaths = created.entry.tags.map((t) => t.fullPath).sort();
+    assert.deepEqual(createdTagPaths, ['people/alice', 'projects/threadlog', 'wins']);
+    assert.equal(created.entry.bookmarks[0].urlRaw, 'https://example.com/spec');
+
+    // Sync pushes local creation cleanly
+    const syncRes = await adapter.syncNow();
+    assert.equal(syncRes.status, 'synced');
+    assert.equal(remoteTabs.Entries.length, 3); // header + 2 rows
+
+    // Upload media to Drive
+    const uploaded = await adapter.uploadMedia(new Uint8Array([1, 2, 3, 4, 5]));
+    assert.equal(uploaded.attachment.driveFileId, 'drv_1');
+
+    // Simulate concurrent edit on both Web and Google Sheet -> triggers conflict!
+    await adapter.updateEntry('e-remote-1', { bodyRaw: 'Edited on Web' });
+    const remoteEditedRow = { ...initialRow, bodyRaw: 'Edited on Android concurrently' };
+    const newRemoteChecksum = await computeWorkbookChecksum([remoteEditedRow], initialTags);
+    remoteTabs.Entries = entriesToTableRows([remoteEditedRow]);
+    remoteTabs.SyncMeta = metaToTableRows({
+      schemaVersion: 1,
+      lastExportIso: '2026-11-25T00:00:00Z',
+      deviceId: 'android-1',
+      entryCount: 1,
+      checksum: newRemoteChecksum,
+    });
+
+    const conflictRes = await adapter.syncNow();
+    assert.equal(conflictRes.status, 'conflict');
+    assert.equal(conflictsReceived.length, 1);
+    assert.equal(conflictsReceived[0].conflicts[0].diffKey, 'e-remote-1');
+
+    // Resolve keeping both and push
+    const resolved = await adapter.resolveSyncConflicts({ 'e-remote-1': 'KEEP_BOTH' });
+    assert.equal(resolved.status, 'synced');
+    const all = await adapter.getAllEntries();
+    assert.ok(all.some((e) => e.bodyRaw === 'Edited on Web'));
+    assert.ok(all.some((e) => e.bodyRaw === 'Edited on Android concurrently'));
+
+    await adapter.disconnect();
+  });
+
+  it('supports offline sample workspace + full export/import cycle', async () => {
+    const adapter = new GoogleSheetsDriveAdapter({
+      storage: createStage3MockStorage(),
+      useIndexedDb: false,
+    });
+    const sample = await adapter.loadSampleWorkspace();
+    assert.ok(sample.entryCount >= 10);
+
+    const exportedZip = await adapter.exportBackup('zip');
+    assert.ok(exportedZip.filename.endsWith('.zip'));
+
+    const freshAdapter = new GoogleSheetsDriveAdapter({
+      storage: createStage3MockStorage(),
+      useIndexedDb: false,
+    });
+    const imported = await freshAdapter.importBackupFile({
+      name: exportedZip.filename,
+      bytes: exportedZip.bytes,
+    });
+    assert.equal(imported.entryCount, sample.entryCount);
+  });
+});
+
+describe('Stage 3 Weekly Digest Engine (digest.js)', () => {
+  it('computes exact Mon start date, week of year, and week of quarter/13 matching screenshot', () => {
+    // Reference example from user screenshot: Mon 2026-11-23 -> Week of 2026-11-23 (48: 9/13)
+    const metaMon = computeWeekCalendarMeta('2026-11-23');
+    assert.equal(metaMon.monDate, '2026-11-23');
+    assert.equal(metaMon.sunDate, '2026-11-29');
+    assert.equal(metaMon.weekOfYear, 48);
+    assert.equal(metaMon.quarter, 4);
+    assert.equal(metaMon.weekOfQuarter, 9);
+    assert.equal(metaMon.quarterWeeks, 13);
+    assert.equal(metaMon.title, 'Week of 2026-11-23 (48: 9/13)');
+    assert.equal(metaMon.yearTag, 'z2026');
+    assert.equal(metaMon.daysDesc[0].headerLabel, 'Sun 11/29');
+    assert.equal(metaMon.daysDesc[3].headerLabel, 'Thur 11/26');
+    assert.equal(metaMon.daysDesc[6].headerLabel, 'Mon 11/23');
+
+    // Any date within that same Mon..Sun week resolves to the exact same title
+    const metaSun = computeWeekCalendarMeta('2026-11-29');
+    assert.equal(metaSun.title, 'Week of 2026-11-23 (48: 9/13)');
+
+    // Quarter boundaries
+    const q1w1 = computeWeekCalendarMeta('2026-01-01');
+    assert.equal(q1w1.monDate, '2025-12-29');
+    assert.equal(q1w1.title, 'Week of 2025-12-29 (1: 1/13)');
+
+    const q1w13 = computeWeekCalendarMeta('2026-03-25');
+    assert.equal(q1w13.weekOfYear, 13);
+    assert.equal(q1w13.quarter, 1);
+    assert.equal(q1w13.weekOfQuarter, 13);
+    assert.equal(q1w13.title, 'Week of 2026-03-23 (13: 13/13)');
+
+    const q2w1 = computeWeekCalendarMeta('2026-04-01');
+    assert.equal(q2w1.weekOfYear, 14);
+    assert.equal(q2w1.quarter, 2);
+    assert.equal(q2w1.weekOfQuarter, 1);
+    assert.equal(q2w1.title, 'Week of 2026-03-30 (14: 1/13)');
+
+    assert.equal(shiftDateYmd('2026-11-23', 7), '2026-11-30');
+    assert.equal(shiftDateYmd('2026-11-23', -7), '2026-11-16');
+  });
+
+  it('extracts spending amounts and collapses emoji tracker counts accurately', () => {
+    const items = extractSpendingFromEntry({
+      id: 's1',
+      localDate: '2026-11-29',
+      bodyRaw: '$90 city, gas & tolls #spending',
+      tags: [{ fullPath: 'spending' }],
+    });
+    assert.equal(items.length, 1);
+    assert.equal(items[0].amount, 90);
+    assert.equal(items[0].note, 'city, gas & tolls');
+
+    assert.equal(
+      formatEmojiTrackerRun([
+        ['☕', 4],
+        ['🍷', 1],
+        ['🍶', 1],
+      ]),
+      '☕x4 🍷 🍶',
+    );
+    assert.equal(
+      formatEmojiTrackerRun([
+        ['☕', 1],
+        ['🍺', 5],
+      ]),
+      '☕ 🍺x5',
+    );
+    assert.equal(
+      formatEmojiTrackerRun([
+        ['☕', 3],
+        ['🍷', 2],
+      ]),
+      '☕☕☕ 🍷🍷',
+    );
+  });
+
+  it('populates Markdown, TiddlyWiki, and custom parameterized templates from sample week entries', async () => {
+    const adapter = new GoogleSheetsDriveAdapter({
+      storage: createStage3MockStorage(),
+      useIndexedDb: false,
+    });
+    await adapter.loadSampleWorkspace();
+    const weekEntries = await adapter.getAllEntries({
+      startDate: '2026-11-23',
+      endDate: '2026-11-29',
+    });
+
+    // 1. Built-in Markdown template
+    const mdTemplate = BUILTIN_DIGEST_TEMPLATES.find((t) => t.id === 'weekly_journal_md');
+    const mdRes = populateDigestTemplate(mdTemplate.content, weekEntries, {
+      anchorDate: '2026-11-23',
+      format: 'markdown',
+    });
+    assert.ok(mdRes.output.includes('# 📅 Week of 2026-11-23 (48: 9/13)'));
+    assert.ok(mdRes.output.includes('`z2026`'));
+    assert.ok(mdRes.output.includes('==$170.00=='), `Expected $170.00 spending total in:\n${mdRes.output}`);
+    assert.ok(mdRes.output.includes('- sun: $90 city, gas & tolls'));
+    assert.ok(mdRes.output.includes('- tue: $80'));
+    assert.ok(mdRes.output.includes('[American Hagwon (book)](https://example.com/american-hagwon)'));
+    assert.ok(mdRes.output.includes('**Sun 11/29: (☕x4 🍷 🍶 💡)**'));
+    assert.ok(mdRes.output.includes('**Fri 11/27: (☕ 🍺x5)**'));
+    // Threaded reply nested underneath parent flight note
+    assert.ok(mdRes.output.includes('  - Sutong missed connecting flights'));
+
+    // 2. Built-in TiddlyWiki template
+    const twTemplate = BUILTIN_DIGEST_TEMPLATES.find((t) => t.id === 'weekly_journal_tiddlywiki');
+    const twRes = populateDigestTemplate(twTemplate.content, weekEntries, {
+      anchorDate: '2026-11-23',
+      format: 'tiddlywiki',
+    });
+    assert.ok(twRes.output.includes('title: 📅 Week of 2026-11-23 (48: 9/13)'));
+    assert.ok(twRes.output.includes('tags: jrnl keep-note z2026'));
+    assert.ok(twRes.output.includes('@@background-color:yellow;$170.00@@'));
+    assert.ok(twRes.output.includes('[[American Hagwon (book)|https://example.com/american-hagwon]]'));
+    assert.ok(twRes.output.includes("** Sutong missed connecting flights"));
+
+    // 3. Custom template with parameterized tokens ({{tag:...}}, {{day:...}}, {{search:...}})
+    const customTemplate = [
+      'Title: {{title}}',
+      'ThreadLog notes:',
+      '{{tag:projects/threadlog}}',
+      'Thursday:',
+      '{{day:thur}}',
+      'Korea mentions:',
+      '{{search:Korea}}',
+    ].join('\n');
+
+    const customRes = populateDigestTemplate(customTemplate, weekEntries, {
+      anchorDate: '2026-11-23',
+      format: 'markdown',
+    });
+    assert.ok(customRes.output.includes('Title: Week of 2026-11-23 (48: 9/13)'));
+    assert.ok(customRes.output.includes('Publish Stage 3 Standalone Cloud Web App'));
+    assert.ok(customRes.output.includes('Rainy Thanksgiving Day'));
+    assert.ok(customRes.output.includes('Return flight from Korea'));
+
+    // 4. Custom template storage helpers
+    const mockStore = createStage3MockStorage();
+    const saved = saveCustomDigestTemplate(
+      { name: 'My Custom Digest', format: 'markdown', content: customTemplate },
+      mockStore,
+    );
+    assert.equal(loadCustomDigestTemplates(mockStore).length, 1);
+    deleteCustomDigestTemplate(saved.id, mockStore);
+    assert.equal(loadCustomDigestTemplates(mockStore).length, 0);
+  });
+});
+
