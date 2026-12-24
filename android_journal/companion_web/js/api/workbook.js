@@ -729,6 +729,22 @@ export async function tableRowsToWorkbook({ entryRows = [], tagRows = [], metaRo
 }
 
 /**
+ * Checksum of a workbook as it reads back from its sheet tabs, ignoring the stored
+ * `SyncMeta.checksum` cell. That cell only changes when an app writes the sheet, so it
+ * cannot reveal rows a person edited by hand. Mirrors Android `WorkbookMapper.computeContentChecksum`.
+ *
+ * @param {{ entries: Object[], tags: Object[] }} workbook
+ * @returns {Promise<string>}
+ */
+export async function computeContentChecksum(workbook) {
+  const readBack = await tableRowsToWorkbook({
+    entryRows: entriesToTableRows(workbook.entries || []),
+    tagRows: tagsToTableRows(workbook.tags || []),
+  });
+  return computeWorkbookChecksum(readBack.entries, readBack.tags);
+}
+
+/**
  * Pure 3-way sync diff engine mirroring Android `SyncDiffEngine.kt`.
  *
  * Compares local SheetEntryRow[] + SheetTagRow[], `lastSyncedHashes` (Record<entryId, sha256>),

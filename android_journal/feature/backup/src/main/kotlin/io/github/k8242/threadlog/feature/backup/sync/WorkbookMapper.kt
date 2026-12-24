@@ -370,6 +370,21 @@ object WorkbookMapper {
     }
 
     /**
+     * Computes the checksum of [workbook] as it reads back from its sheet tabs, ignoring the stored
+     * `SyncMeta.checksum` cell. That cell only changes when an app writes the sheet, so it cannot
+     * reveal rows a person edited by hand. Going through the table form first makes a workbook that
+     * was just pushed and the same workbook read back later produce the same value.
+     */
+    fun computeContentChecksum(workbook: BackupWorkbook): String {
+        val readBack = tableRowsToWorkbook(
+            entryRows = entriesToTableRows(workbook.entries),
+            tagRows = tagsToTableRows(workbook.tags),
+            metaRows = emptyList(),
+        )
+        return computeWorkbookChecksum(readBack.entries, readBack.tags)
+    }
+
+    /**
      * Synthesizes a hierarchical `TagTree` from all tag paths referenced in [entries]
      * (used when importing standalone CSV files or workbooks without a `TagTree` tab).
      */

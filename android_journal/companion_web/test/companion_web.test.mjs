@@ -1033,6 +1033,65 @@ describe('Stage 3 GoogleSheetsDriveAdapter (Mock Sheets v4 + Drive v3 + Offline)
     await adapter.disconnect();
   });
 
+  describe('rows edited by hand in Google Sheets (SyncMeta checksum left unchanged)', () => {
+    const BODY = 3;
+
+    async function connectWithOneSyncedNote() {
+      remoteTabs = { Entries: [], TagTree: [], SyncMeta: [] };
+      const conflicts = [];
+      const adapter = new GoogleSheetsDriveAdapter({
+        sheetsBaseUrl: mockBaseUrl,
+        driveBaseUrl: mockBaseUrl,
+        storage: createStage3MockStorage(),
+        useIndexedDb: false,
+        gisTokenRequester: async () => ({ accessToken: 'g_tok_stage3', expiresIn: 3600 }),
+        onSyncConflict: (diff) => conflicts.push(diff),
+      });
+      await adapter.connectCloud({ clientId: 'test-client.apps.googleusercontent.com' });
+      const { entry } = await adapter.createEntry({ bodyRaw: 'Original' });
+      await adapter.syncNow();
+      return { adapter, entry, conflicts };
+    }
+
+    it('pulls the edit in and keeps it when a new local note is pushed', async () => {
+      const { adapter } = await connectWithOneSyncedNote();
+      remoteTabs.Entries[1][BODY] = 'Edited by hand';
+      await adapter.createEntry({ bodyRaw: 'New local note' });
+
+      assert.equal((await adapter.syncNow()).status, 'synced');
+
+      const expected = ['Edited by hand', 'New local note'];
+      assert.deepEqual((await adapter.getAllEntries()).map((e) => e.bodyRaw).sort(), expected);
+      assert.deepEqual(remoteTabs.Entries.slice(1).map((r) => r[BODY]).sort(), expected);
+      await adapter.disconnect();
+    });
+
+    it('reports a conflict and leaves the sheet alone when the same note changed locally', async () => {
+      const { adapter, entry, conflicts } = await connectWithOneSyncedNote();
+      remoteTabs.Entries[1][BODY] = 'Edited by hand';
+      await adapter.updateEntry(entry.id, { bodyRaw: 'Edited on web' });
+
+      assert.equal((await adapter.syncNow()).status, 'conflict');
+
+      assert.equal(conflicts.length, 1);
+      assert.equal(remoteTabs.Entries[1][BODY], 'Edited by hand');
+      await adapter.disconnect();
+    });
+
+    it('sees no remote change after its own push, even when a tag name contains a comma', async () => {
+      const { adapter } = await connectWithOneSyncedNote();
+      adapter._entryRows[0].visibleTags = ['topics/salt, pepper'];
+      adapter._hasPendingLocalChanges = true;
+      await adapter.syncNow();
+      const pushed = structuredClone(remoteTabs);
+
+      assert.equal((await adapter.syncNow()).status, 'synced');
+
+      assert.deepEqual(remoteTabs, pushed);
+      await adapter.disconnect();
+    });
+  });
+
   it('supports offline sample workspace + full export/import cycle', async () => {
     const adapter = new GoogleSheetsDriveAdapter({
       storage: createStage3MockStorage(),

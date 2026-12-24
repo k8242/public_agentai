@@ -65,6 +65,16 @@ class CompanionForegroundService : Service() {
         return START_NOT_STICKY
     }
 
+    /**
+     * Android 15+ lets a `dataSync` foreground service run for 6 hours in any 24 while the app is in
+     * the background, then calls this. The app is crashed if the service does not stop promptly.
+     */
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        serverManager.stopServer(errorMessage = TIMEOUT_MESSAGE)
+        ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+        stopSelf()
+    }
+
     override fun onDestroy() {
         stateObserverJob?.cancel()
         serviceScope.cancel()
@@ -158,6 +168,8 @@ class CompanionForegroundService : Service() {
         const val NOTIFICATION_ID: Int = 4201
         const val ACTION_START: String = "io.github.k8242.threadlog.companion.ACTION_START"
         const val ACTION_STOP: String = "io.github.k8242.threadlog.companion.ACTION_STOP"
+        internal const val TIMEOUT_MESSAGE: String =
+            "Android stopped the server after its background time limit. Start it again to reconnect."
         private const val STOP_REQUEST_CODE: Int = 1001
         private const val CONTENT_REQUEST_CODE: Int = 1002
     }
