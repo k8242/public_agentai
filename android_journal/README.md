@@ -13,13 +13,13 @@ Key capabilities:
 
 ## Documentation & Architecture Guide
 
-- **[ThreadLog User & Architecture Manual](docs/ThreadLog_User_and_Architecture_Manual.md)**: Exhaustive manual detailing all user features, messaging formatting syntax, 10-module clean architecture, Room SQLite FTS5 database design, Paging 3 fixed placeholder stability, 3-way sync engine, and pending implementation analysis.
+- **[ThreadLog User & Architecture Manual](docs/ThreadLog_User_and_Architecture_Manual.md)**: Exhaustive manual detailing all user features, messaging formatting syntax, 11-module clean architecture, Room SQLite FTS5 database design, Paging 3 fixed placeholder stability, 3-way sync engine, and what is not built yet.
 - **[Interactive Filterable System Glossary](docs/system_glossary.html)**: Standalone, searchable HTML tool to query formatting tokens, domain entities, architectural abstractions, and security guardrails.
 - **[Planning Artifacts](docs/plans/README.md)**: Chronological feature, bug-fix, and batch plans.
 
 ## Module Architecture
 
-The project is organized into 10 Gradle modules with **zero feature-to-feature dependencies**:
+The project is organized into 11 Gradle modules with **zero feature-to-feature dependencies**:
 
 | Module | Type | Responsibility |
 | :--- | :--- | :--- |
@@ -32,6 +32,7 @@ The project is organized into 10 Gradle modules with **zero feature-to-feature d
 | `:feature:views` | Android Library | Compact Weekly view and Calendar view with density dots and tag-subtree filter |
 | `:feature:search` | Android Library | Two-tier Hybrid Search (Tier A `<= 5w` stepper + Tier B `> 5w` rows) and interactive `±12h` Context Window |
 | `:feature:backup` | Android Library | Pure-OkHttp Google Sheets v4 & Drive v3 clients, `SyncDiffEngine`, CSV/XLSX/ZIP codecs, `ScheduledBackupWorker`, Backup & Dry-Run Diff UI |
+| `:feature:companion` | Android Library | Wi-Fi Companion HTTP + SSE server, PIN pairing, and packaging of `companion_web/` as app assets |
 | `:app` | Android Application | `ThreadLogApplication` (`HiltWorkerFactory`), `MainActivity`, Material 3 theme, 5-tab navigation host, Settings, and `BuildConfig` wiring |
 
 ## Prerequisites & Local Build / Test Commands
