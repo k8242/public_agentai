@@ -1,6 +1,6 @@
 # public_agentai
 
-Personal projects, one per top-level directory. The active one is `android_journal/`: ThreadLog, a journaling app for Android plus a web client. **This repository is public.** Never commit credentials, signing keys, OAuth client IDs, or anyone's journal content, and keep them out of issues and pull requests too.
+Personal projects, one per top-level directory. The active one is `android_journal/`: ThreadLog, a journaling app for Android plus a web client and an MCP server. **This repository is public.** Never commit credentials, signing keys, OAuth client IDs, or anyone's journal content, and keep them out of issues and pull requests too.
 
 ## Tracking work
 
@@ -15,13 +15,14 @@ Run from `android_journal/`:
 
 ```bash
 node --test companion_web/test/companion_web.test.mjs   # web tests, no install needed
+(cd mcp_server && npm install && npm test)              # MCP server; reuses companion_web/js/api
 ./gradlew checkLicenseHeaders
 ./gradlew :core:model:test :core:parser:test testDebugUnitTest
 ./gradlew :app:lintDebug
 ./gradlew :app:assembleDebug   # app/build/outputs/apk/debug/app-debug.apk
 ```
 
-Gradle needs JDK 17 and Android SDK 35, which download from `dl.google.com`. Where that host is blocked, as in a default Claude cloud session, let the pull request's "Android Journal CI" run do the Android checks and say that is where they ran. The web tests run only in the Pages workflow on `main`, so always run them yourself.
+Gradle needs JDK 17 and Android SDK 35, which download from `dl.google.com`. Where that host is blocked, as in a default Claude cloud session, let the pull request's "Android Journal CI" run do the Android checks and say that is where they ran. The web tests run only in the Pages workflow on `main`, and the MCP server tests run in no workflow, so always run both yourself.
 
 ## Rules that are easy to miss
 
