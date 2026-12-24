@@ -1,0 +1,24 @@
+{
+  "name": "threadlog-mcp",
+  "version": "0.1.0",
+  "description": "MCP server that lets assistants search and add to a ThreadLog journal",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "bin": {
+    "threadlog-mcp": "src/cli.js"
+  },
+  "scripts": {
+    "test": "node --test test/mcp_server.test.js"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/server": "^2.6.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@modelcontextprotocol/client": "^2.6.0"
+  }
+}
