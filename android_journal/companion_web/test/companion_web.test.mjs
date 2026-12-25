@@ -3,6 +3,7 @@
 
 import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFile, writeFile } from 'node:fs/promises';
 import http from 'node:http';
 
 import {
@@ -1130,6 +1131,39 @@ describe('Stage 3 Weekly Digest Engine (digest.js)', () => {
       ]),
       '☕☕☕ 🍷🍷',
     );
+  });
+
+  // The Android weekly summary is checked against the same files by WeeklySummaryParityTest.kt.
+  // After an intended change, regenerate them with UPDATE_DIGEST_FIXTURES=1 and update the Kotlin port.
+  it('matches the expected output shared with the Android weekly summary', async () => {
+    const dir = new URL('./fixtures/weekly_digest/', import.meta.url);
+    const rows = JSON.parse(await readFile(new URL('entries.json', dir), 'utf8'));
+    const entries = rows.map((row) => ({
+      id: row.id,
+      createdAtMs: Date.parse(row.at),
+      localDate: row.at.slice(0, 10),
+      bodyRaw: row.body,
+      bodyPlain: row.body,
+      tags: (row.tags || []).map((fullPath) => ({ fullPath })),
+      bookmarks: (row.bookmarks || []).map((b) => ({ urlRaw: b.url, domain: b.domain, title: b.title })),
+      reactions: row.reactions || [],
+      replyToId: row.replyToId || null,
+      taskStatus: row.taskStatus || 'NONE',
+      taskPriority: row.taskPriority || 'NONE',
+      isHighlighted: Boolean(row.isHighlighted),
+    }));
+
+    for (const monday of ['2025-12-29', '2026-11-23']) {
+      for (const template of BUILTIN_DIGEST_TEMPLATES) {
+        const file = new URL(`${monday}.${template.id}.txt`, dir);
+        const { output } = populateDigestTemplate(template.content, entries, {
+          anchorDate: monday,
+          format: template.format,
+        });
+        if (process.env.UPDATE_DIGEST_FIXTURES) await writeFile(file, output);
+        assert.equal(output, await readFile(file, 'utf8'), `${monday} ${template.id}`);
+      }
+    }
   });
 
   it('populates Markdown, TiddlyWiki, and custom parameterized templates from sample week entries', async () => {

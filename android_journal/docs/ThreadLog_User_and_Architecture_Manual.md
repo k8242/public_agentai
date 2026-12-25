@@ -95,6 +95,7 @@
 ### 2.6 Navigation & Alternative Views
 - **Hidable Left Drawer (`ThreadLogDrawer`)**: Replaces clunky bottom bars. Contains search, topic/tag tree summaries with unread count badges, auto-tag review access, and a quick theme switcher (7 color schemes).
 - **Compact Weekly View (`CompactWeeklyScreen`)**: Renders a 1-line 140-character summary per note with ellipses and 1-tap inline expansion. Shows TODO indicators, priority trims, and highlight fills.
+- **Weekly Summary (`WeeklySummaryScreen`)**: Opened with **Summary** next to a week in the Weekly view. Collects that Monday-to-Sunday week's topics, chats, reading, wins, TIL, open TODOs, spending and daily log from tags, TODO status, links, `$` amounts and reactions. Offers the web Weekly Digest's three built-in layouts (Journal, Compact, TiddlyWiki) with copy, share, and save as a `#digest/weekly` note. Custom templates and tag rules are web-only.
 - **Monthly Calendar View (`CalendarScreen`)**: Displays a monthly grid with density dots for note activity, distinct orange dots for open tasks, and an interactive day inspector.
 - **Two-Tier Hybrid Search (`SearchScreen`)**:
   - **Tier A (<= 5 weeks)**: Powers an in-feed stepper jumping directly to the message bubble in the main chat.
