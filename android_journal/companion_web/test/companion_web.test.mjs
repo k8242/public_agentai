@@ -3,6 +3,7 @@
 
 import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFile, writeFile } from 'node:fs/promises';
 import http from 'node:http';
 
 import {
@@ -1108,6 +1109,10 @@ describe('Stage 3 Weekly Digest Engine (digest.js)', () => {
     assert.equal(items[0].amount, 90);
     assert.equal(items[0].note, 'city, gas & tolls');
 
+    const amounts = (bodyRaw) => extractSpendingFromEntry({ id: 's2', bodyRaw }).map((i) => i.amount);
+    assert.deepEqual(amounts('Paid $1200 rent'), [1200]);
+    assert.deepEqual(amounts('$12500.75 car, $1,200.00 rent, $999 bike'), [12500.75, 1200, 999]);
+
     assert.equal(
       formatEmojiTrackerRun([
         ['☕', 4],
@@ -1130,6 +1135,52 @@ describe('Stage 3 Weekly Digest Engine (digest.js)', () => {
       ]),
       '☕☕☕ 🍷🍷',
     );
+  });
+
+  it('leaves saved digests out of later digests', () => {
+    const lunch = { id: 'a', localDate: '2026-11-24', bodyRaw: '$15 lunch', tags: [] };
+    const saved = {
+      id: 'b',
+      localDate: '2026-11-29',
+      bodyRaw: '- tue: $15 lunch',
+      tags: [{ fullPath: 'digest/weekly' }],
+    };
+    const { stats } = populateDigestTemplate('', [lunch, saved], { anchorDate: '2026-11-23' });
+    assert.equal(stats.entryCount, 1);
+    assert.equal(stats.spendingTotal, 15);
+  });
+
+  // The Android weekly summary is checked against the same files by WeeklySummaryParityTest.kt.
+  // After an intended change, regenerate them with UPDATE_DIGEST_FIXTURES=1 and update the Kotlin port.
+  it('matches the expected output shared with the Android weekly summary', async () => {
+    const dir = new URL('./fixtures/weekly_digest/', import.meta.url);
+    const rows = JSON.parse(await readFile(new URL('entries.json', dir), 'utf8'));
+    const entries = rows.map((row) => ({
+      id: row.id,
+      createdAtMs: Date.parse(row.at),
+      localDate: row.at.slice(0, 10),
+      bodyRaw: row.body,
+      bodyPlain: row.body,
+      tags: (row.tags || []).map((fullPath) => ({ fullPath })),
+      bookmarks: (row.bookmarks || []).map((b) => ({ urlRaw: b.url, domain: b.domain, title: b.title })),
+      reactions: row.reactions || [],
+      replyToId: row.replyToId || null,
+      taskStatus: row.taskStatus || 'NONE',
+      taskPriority: row.taskPriority || 'NONE',
+      isHighlighted: Boolean(row.isHighlighted),
+    }));
+
+    for (const monday of ['2025-12-29', '2026-11-23']) {
+      for (const template of BUILTIN_DIGEST_TEMPLATES) {
+        const file = new URL(`${monday}.${template.id}.txt`, dir);
+        const { output } = populateDigestTemplate(template.content, entries, {
+          anchorDate: monday,
+          format: template.format,
+        });
+        if (process.env.UPDATE_DIGEST_FIXTURES) await writeFile(file, output);
+        assert.equal(output, await readFile(file, 'utf8'), `${monday} ${template.id}`);
+      }
+    }
   });
 
   it('populates Markdown, TiddlyWiki, and custom parameterized templates from sample week entries', async () => {

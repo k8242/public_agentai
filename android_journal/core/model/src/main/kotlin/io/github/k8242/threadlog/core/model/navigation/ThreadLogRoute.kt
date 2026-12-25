@@ -17,6 +17,12 @@ sealed interface ThreadLogRoute {
     @Serializable
     data object CompactWeekly : ThreadLogRoute
 
+    /** Summary of the Monday-to-Sunday week containing [anchorDate] (`YYYY-MM-DD`). */
+    @Serializable
+    data class WeeklySummary(
+        val anchorDate: String,
+    ) : ThreadLogRoute
+
     @Serializable
     data object Calendar : ThreadLogRoute
 

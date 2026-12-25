@@ -7,7 +7,7 @@
  * `/api/*` (Stage 1 LAN) and all external Google OAuth/Sheets/Drive API calls.
  */
 
-const CACHE_NAME = 'threadlog-web-shell-v3';
+const CACHE_NAME = 'threadlog-web-shell-v4';
 const SHELL_ASSETS = [
   './',
   './index.html',
