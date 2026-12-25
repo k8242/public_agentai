@@ -8,7 +8,7 @@ Tags: `jrnl` `keep-note` `z2026`
 - sat
   - —
 - fri
-  - —
+  - Paid $1200 rent and $35.50 for power
 - thur
   - —
 - wed
@@ -34,11 +34,11 @@ Tags: `jrnl` `keep-note` `z2026`
 
 - (none)
 
-**Spending: ==$20.00==**
+**Spending: ==$1255.50==**
 
 - sun: $0
 - sat: $0
-- fri: $0
+- fri: $1235.50 rent and for power; rent and for power
 - thur: $20 Groceries
 - wed: $0
 - tue: $0
@@ -60,7 +60,7 @@ Tags: `jrnl` `keep-note` `z2026`
 
 **Fri 1/2:**
 
-- —
+- Paid $1200 rent and $35.50 for power
 
 **Thur 1/1:**
 

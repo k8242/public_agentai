@@ -1109,6 +1109,10 @@ describe('Stage 3 Weekly Digest Engine (digest.js)', () => {
     assert.equal(items[0].amount, 90);
     assert.equal(items[0].note, 'city, gas & tolls');
 
+    const amounts = (bodyRaw) => extractSpendingFromEntry({ id: 's2', bodyRaw }).map((i) => i.amount);
+    assert.deepEqual(amounts('Paid $1200 rent'), [1200]);
+    assert.deepEqual(amounts('$12500.75 car, $1,200.00 rent, $999 bike'), [12500.75, 1200, 999]);
+
     assert.equal(
       formatEmojiTrackerRun([
         ['☕', 4],
@@ -1131,6 +1135,19 @@ describe('Stage 3 Weekly Digest Engine (digest.js)', () => {
       ]),
       '☕☕☕ 🍷🍷',
     );
+  });
+
+  it('leaves saved digests out of later digests', () => {
+    const lunch = { id: 'a', localDate: '2026-11-24', bodyRaw: '$15 lunch', tags: [] };
+    const saved = {
+      id: 'b',
+      localDate: '2026-11-29',
+      bodyRaw: '- tue: $15 lunch',
+      tags: [{ fullPath: 'digest/weekly' }],
+    };
+    const { stats } = populateDigestTemplate('', [lunch, saved], { anchorDate: '2026-11-23' });
+    assert.equal(stats.entryCount, 1);
+    assert.equal(stats.spendingTotal, 15);
   });
 
   // The Android weekly summary is checked against the same files by WeeklySummaryParityTest.kt.

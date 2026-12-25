@@ -7,8 +7,10 @@ import {
   BUILTIN_DIGEST_TEMPLATES,
   DEFAULT_SECTION_TAGS,
   DIGEST_PLACEHOLDER_REFERENCE,
+  SAVED_DIGEST_TAG,
   computeWeekCalendarMeta,
   deleteCustomDigestTemplate,
+  isSavedDigest,
   loadCustomDigestTemplates,
   populateDigestTemplate,
   saveCustomDigestTemplate,
@@ -847,7 +849,9 @@ class ThreadLogCompanionApp {
     this._closeMobileSidebar();
 
     // Default to the week of the most recent entry if current week has no notes
-    const allEntries = await this.sheetsAdapter.getAllEntries({ includeArchived: false });
+    const allEntries = (await this.sheetsAdapter.getAllEntries({ includeArchived: false })).filter(
+      (e) => !isSavedDigest(e),
+    );
     const todayYmd = getLocalDateKey(Date.now());
     const todayCal = computeWeekCalendarMeta(todayYmd);
     const hasThisWeek = allEntries.some(
@@ -1133,7 +1137,7 @@ class ThreadLogCompanionApp {
     if (!text) return;
     const cal = this.state.digestLastCalendar || computeWeekCalendarMeta(this.state.digestDate);
     try {
-      const digestTagRes = await this.sheetsAdapter.createTag('digest/weekly');
+      const digestTagRes = await this.sheetsAdapter.createTag(SAVED_DIGEST_TAG);
       const yearTagRes = await this.sheetsAdapter.createTag(cal.yearTag);
       await this.sheetsAdapter.createEntry({
         bodyRaw: text,

@@ -28,10 +28,10 @@ data class WeeklySummary(
  *
  * A port of `populateDigestTemplate` in `companion_web/js/ui/digest.js`, limited to the built-in
  * templates and default options. `WeeklySummaryParityTest` holds both to the same expected output,
- * so change them together. Three deliberate differences from the web version:
- *  - saved summaries ([SUMMARY_TAG_PATH]) are left out, so saving one doesn't count its week twice;
- *  - amounts of four or more digits without a comma (`$1200`) are read in full;
- *  - notes with no text (images only) read "(Attachment)" instead of leaving an empty bullet.
+ * so change them together. One deliberate difference: notes with no text (images only) read
+ * "(Attachment)" here, where the web version leaves an empty bullet.
+ *
+ * Saved summaries ([SUMMARY_TAG_PATH]) are left out, so saving one doesn't count its week twice.
  */
 object WeeklySummaryBuilder {
 

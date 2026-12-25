@@ -44,6 +44,9 @@ export const DEFAULT_SECTION_TAGS = Object.freeze({
   spending: ['spending', 'spend', 'expense', 'expenses', 'money', 'finance', 'budget'],
 });
 
+/** Tag path given to digests saved as notes. */
+export const SAVED_DIGEST_TAG = 'digest/weekly';
+
 /* ==================== ISO Calendar & Week-of-Quarter Math ==================== */
 
 function parseYmdToUtcNoon(input) {
@@ -192,7 +195,7 @@ export function extractSpendingFromEntry(entry, opts = {}) {
 
   const items = [];
   const lines = text.split(/\r?\n/);
-  const regex = /\$([0-9]{1,3}(?:,[0-9]{3})*(?:\.[0-9]{1,2})?|[0-9]+(?:\.[0-9]{1,2})?)/g;
+  const regex = /\$([0-9]{1,3}(?:,[0-9]{3})+(?:\.[0-9]{1,2})?|[0-9]+(?:\.[0-9]{1,2})?)/g;
 
   for (const rawLine of lines) {
     const line = rawLine.trim();
@@ -322,6 +325,11 @@ export function entryMatchesAnyTag(entry, tagQueries = []) {
     }
   }
   return false;
+}
+
+/** True for a digest saved as a note, which would otherwise count its week's notes twice. */
+export function isSavedDigest(entry) {
+  return getEntryTagPaths(entry).includes(SAVED_DIGEST_TAG);
 }
 
 function cleanEntryLineText(entry, { stripInlineTags = true } = {}) {
@@ -539,9 +547,16 @@ export function buildWeeklyDigestContext(entries, options = {}) {
 
   const trackerSet = new Set(options.trackerEmojis || DEFAULT_TRACKER_EMOJIS);
 
-  // Filter to active entries within [monDate, sunDate] inclusive
+  // Filter to active entries within [monDate, sunDate] inclusive, leaving out saved digests
   const weekEntries = (entries || [])
-    .filter((e) => e && !e.deleted && e.localDate >= calendar.monDate && e.localDate <= calendar.sunDate)
+    .filter(
+      (e) =>
+        e &&
+        !e.deleted &&
+        e.localDate >= calendar.monDate &&
+        e.localDate <= calendar.sunDate &&
+        !isSavedDigest(e),
+    )
     .sort((a, b) => Number(a.createdAtMs || 0) - Number(b.createdAtMs || 0) || String(a.id).localeCompare(String(b.id)));
 
   // Index by localDate

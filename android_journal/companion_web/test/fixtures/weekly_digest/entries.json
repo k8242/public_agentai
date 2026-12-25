@@ -20,5 +20,7 @@
   {"id": "e19", "at": "2026-11-29T20:20:00Z", "body": "Water the plants", "taskStatus": "TODO"},
   {"id": "e20", "at": "2026-11-30T08:00:00Z", "body": "Next week, so not in this summary. $5"},
   {"id": "e21", "at": "2025-12-31T09:00:00Z", "body": "An untagged note"},
-  {"id": "e22", "at": "2026-01-01T09:00:00Z", "body": "Groceries $20", "tags": ["expenses"]}
+  {"id": "e22", "at": "2026-01-01T09:00:00Z", "body": "Groceries $20", "tags": ["expenses"]},
+  {"id": "e23", "at": "2026-01-02T09:00:00Z", "body": "Paid $1200 rent and $35.50 for power"},
+  {"id": "e24", "at": "2026-01-04T21:00:00Z", "body": "- fri: $1200 rent", "tags": ["digest/weekly", "z2026"], "isHighlighted": true}
 ]
