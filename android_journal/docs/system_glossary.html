@@ -336,8 +336,8 @@
         category: "ARCH",
         module: "Gradle Modules",
         badge: "Modularity",
-        description: "Clean architecture design principle where 5 feature modules depend only on :core:* libraries, never directly on one another.",
-        syntax: "10 Gradle Modules",
+        description: "Clean architecture design principle where 6 feature modules depend only on :core:* libraries, never directly on one another.",
+        syntax: "11 Gradle Modules",
         status: "IMPLEMENTED"
       },
       {
@@ -477,9 +477,9 @@
         category: "FEATURE",
         module: ":feature:chat",
         badge: "Link Preview",
-        description: "BookmarkTitleWorker currently captures page <title> and domain. Rich OpenGraph image thumbnails and description parsing are pending future media expansion.",
-        syntax: "Bookmark.title",
-        status: "PENDING_EXT"
+        description: "BookmarkTitleWorker captures the page title, OpenGraph / Twitter Card description, site name and image, and caches a preview thumbnail on the device.",
+        syntax: "og:title, og:image",
+        status: "IMPLEMENTED"
       },
       {
         term: "Audio / Video Media Notes",

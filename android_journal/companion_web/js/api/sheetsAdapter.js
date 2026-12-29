@@ -32,6 +32,7 @@ import {
   TAB_SYNC_META,
   TAB_TAG_TREE,
   applySyncMerge,
+  computeContentChecksum,
   computeRemoteRowContentHash,
   computeSyncDiff,
   computeWorkbookChecksum,
@@ -638,7 +639,7 @@ export class GoogleSheetsDriveAdapter extends DataAdapter {
       this._tagRows = [];
       const wb = await this._buildCurrentWorkbook();
       await this.writeWorkbook(this.spreadsheetId, wb);
-      this._lastRemoteChecksum = wb.meta.checksum;
+      this._lastRemoteChecksum = await computeContentChecksum(wb);
       this._lastSyncedHashes = {};
       this._hasPendingLocalChanges = false;
     } else {
@@ -1296,7 +1297,10 @@ export class GoogleSheetsDriveAdapter extends DataAdapter {
       this._setSyncStatus('syncing');
       try {
         const remote = await this.readWorkbook(this.spreadsheetId);
-        let remoteChanged = remote.meta.checksum !== this._lastRemoteChecksum;
+        // Compare the sheet's actual contents, not its stored SyncMeta checksum, so rows
+        // edited by hand in Google Sheets are noticed.
+        const remoteChecksum = await computeContentChecksum(remote);
+        const remoteChanged = remoteChecksum !== this._lastRemoteChecksum;
 
         if (remoteChanged) {
           const diff = await computeSyncDiff({
@@ -1330,13 +1334,17 @@ export class GoogleSheetsDriveAdapter extends DataAdapter {
             this._tagRows = this._ensureTagIds(merged.tags);
             this._emitChange({ type: 'remote_merged' });
           }
-          this._lastRemoteChecksum = remote.meta.checksum;
+          this._lastRemoteChecksum = remoteChecksum;
         }
 
         const currentWb = await this._buildCurrentWorkbook();
-        if (this._hasPendingLocalChanges || currentWb.meta.checksum !== remote.meta.checksum) {
+        if (
+          this._hasPendingLocalChanges ||
+          currentWb.meta.checksum !== remote.meta.checksum ||
+          (await computeContentChecksum(currentWb)) !== remoteChecksum
+        ) {
           await this.writeWorkbook(this.spreadsheetId, currentWb);
-          this._lastRemoteChecksum = currentWb.meta.checksum;
+          this._lastRemoteChecksum = await computeContentChecksum(currentWb);
           this._lastSyncedHashes = await this._computeHashesMap(currentWb.entries);
           this._hasPendingLocalChanges = false;
         } else {
@@ -1393,7 +1401,7 @@ export class GoogleSheetsDriveAdapter extends DataAdapter {
     if (this.mode === 'cloud' && this.spreadsheetId) {
       this._setSyncStatus('syncing');
       await this.writeWorkbook(this.spreadsheetId, currentWb);
-      this._lastRemoteChecksum = currentWb.meta.checksum;
+      this._lastRemoteChecksum = await computeContentChecksum(currentWb);
       this._lastSyncedHashes = await this._computeHashesMap(currentWb.entries);
       this._hasPendingLocalChanges = false;
       this._lastSyncAtIso = new Date().toISOString();
@@ -1415,7 +1423,7 @@ export class GoogleSheetsDriveAdapter extends DataAdapter {
         ? remote.tags
         : synthesizeTagTreeFromEntries(this._entryRows);
     this._tagRows = this._ensureTagIds(rawTags);
-    this._lastRemoteChecksum = remote.meta?.checksum ?? (await computeWorkbookChecksum(this._entryRows, this._tagRows));
+    this._lastRemoteChecksum = await computeContentChecksum(remote);
     this._lastSyncedHashes = await this._computeHashesMap(this._entryRows);
     this._hasPendingLocalChanges = false;
   }

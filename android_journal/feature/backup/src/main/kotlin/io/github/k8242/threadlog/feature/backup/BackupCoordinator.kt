@@ -225,13 +225,15 @@ class BackupCoordinator @Inject constructor(
             extraPresentMediaSha256 = emptySet(),
         )
 
-        // 4. Detect remote changes safely before any push.
+        // 4. Detect remote changes safely before any push. Compare the sheet's actual contents, not
+        // its stored SyncMeta checksum, so rows edited by hand in Google Sheets are noticed.
+        val remoteChecksum = WorkbookMapper.computeContentChecksum(remoteWorkbook)
         val remoteDiffCount = diff.newItems.size +
             diff.editedItems.size +
             diff.deletedItems.size +
             diff.conflicts.size
         val remoteChanged = (remoteWorkbook.entries.isNotEmpty() || remoteWorkbook.tags.isNotEmpty()) &&
-            remoteWorkbook.meta.checksum != settings.lastRemoteChecksum &&
+            remoteChecksum != settings.lastRemoteChecksum &&
             !diff.isEmpty
 
         if (remoteChanged && diff.hasConflicts) {
@@ -278,7 +280,7 @@ class BackupCoordinator @Inject constructor(
             details.attachments.any { it.driveFileId.isNullOrBlank() }
         }
         val needsPush = (remoteWorkbook.entries.isEmpty() && localEntries.isNotEmpty()) ||
-            settings.lastRemoteChecksum != remoteWorkbook.meta.checksum ||
+            settings.lastRemoteChecksum != remoteChecksum ||
             hasLocalEntryChanges ||
             hasUnuploadedMedia
 
@@ -289,7 +291,7 @@ class BackupCoordinator @Inject constructor(
                 spreadsheetId = existingSpreadsheetId,
                 mediaFolderId = settings.linkedMediaFolderId,
                 lastExportIso = effectiveLastExportIso,
-                lastRemoteChecksum = remoteWorkbook.meta.checksum.ifBlank { settings.lastRemoteChecksum },
+                lastRemoteChecksum = remoteChecksum,
                 lastBackupSuccessAtMs = nowMs,
                 lastBackupError = null,
             )
@@ -516,7 +518,7 @@ class BackupCoordinator @Inject constructor(
             spreadsheetId = spreadsheetId,
             mediaFolderId = mediaFolderId,
             lastExportIso = workbook.meta.lastExportIso,
-            lastRemoteChecksum = workbook.meta.checksum,
+            lastRemoteChecksum = WorkbookMapper.computeContentChecksum(workbook),
             lastBackupSuccessAtMs = nowMs,
             lastBackupError = null,
         )

@@ -167,6 +167,60 @@ class BackupCoordinatorSyncTest {
     }
 
     @Test
+    fun syncWithGoogleSheets_rowEditedByHandInSheet_isMergedAndSurvivesNextPush() = runTest {
+        enqueueSheetWithHandEditedRow(
+            localEntries = listOf(sampleEntry("e-1", "Original"), sampleEntry("e-2", "New phone note")),
+        )
+        server.enqueue(MockResponse().setResponseCode(200).setBody("""{"clearedRanges":[]}"""))
+        server.enqueue(MockResponse().setResponseCode(200).setBody("""{"totalUpdatedCells":30}"""))
+
+        val outcome = coordinator.syncWithGoogleSheets(nowMs = 1_700_000_650_000L).getOrThrow()
+
+        assertThat((outcome as CloudSyncOutcome.Synced).mergedRemoteCount).isEqualTo(1)
+        assertThat(fakeGateway.entries.map { it.entry.bodyRaw })
+            .containsExactly("Edited by hand", "New phone note")
+        repeat(3) { server.takeRequest() }
+        val pushedBody = server.takeRequest().body.readUtf8()
+        assertThat(pushedBody).contains("Edited by hand")
+        assertThat(pushedBody).contains("New phone note")
+    }
+
+    @Test
+    fun syncWithGoogleSheets_rowEditedByHandAndOnPhone_haltsAsConflict() = runTest {
+        enqueueSheetWithHandEditedRow(localEntries = listOf(sampleEntry("e-1", "Edited on phone")))
+
+        val outcome = coordinator.syncWithGoogleSheets(nowMs = 1_700_000_660_000L).getOrThrow()
+
+        assertThat(outcome).isInstanceOf(CloudSyncOutcome.ConflictsDetected::class.java)
+        assertThat(server.requestCount).isEqualTo(2)
+    }
+
+    /**
+     * Last sync pushed e-1 as "Original"; since then someone retyped its body in Google Sheets, which
+     * leaves the SyncMeta checksum cell as the app wrote it.
+     */
+    private fun enqueueSheetWithHandEditedRow(localEntries: List<EntryWithDetails>) {
+        val original = sampleEntry("e-1", "Original")
+        val pushed = WorkbookMapper.toWorkbook(
+            entries = listOf(original),
+            tags = emptyList(),
+            deviceId = "dev-phone",
+            exportIso = "2026-11-28T09:00:00Z",
+        )
+        fakeGateway.entries = localEntries.toMutableList()
+        fakeGateway.lastSyncedHashes =
+            mutableMapOf("e-1" to WorkbookMapper.computeLocalEntrySyncHash(original))
+        fakeSettings.update(
+            fakeSettings.getSettingsNow().copy(lastRemoteChecksum = pushed.meta.checksum),
+        )
+        val handEdited = pushed.copy(
+            entries = pushed.entries.map { it.copy(bodyRaw = "Edited by hand") },
+        )
+        server.enqueue(MockResponse().setResponseCode(200).setBody("""{"id":"sheet-1","trashed":false}"""))
+        server.enqueue(MockResponse().setResponseCode(200).setBody(encodeBatchGetJson(handEdited)))
+    }
+
+    @Test
     fun syncWithGoogleSheets_upToDate_skipsWriteCalls() = runTest {
         val localEntry = sampleEntry("e-1", "Unchanged note")
         val localHash = WorkbookMapper.computeLocalEntrySyncHash(localEntry)
@@ -333,6 +387,12 @@ class BackupCoordinatorSyncTest {
             downloadedMedia: Map<String, PendingAttachment>,
         ) {
             applyMergeCalls++
+            for (item in diff.editedItems) {
+                val row = item.remoteRow ?: continue
+                entries.replaceAll {
+                    if (it.entry.id == row.entryId) it.copy(entry = it.entry.copy(bodyRaw = row.bodyRaw)) else it
+                }
+            }
             for (item in diff.newItems) {
                 val row: SheetEntryRow = item.remoteRow ?: continue
                 entries += EntryWithDetails(
@@ -359,6 +419,7 @@ class BackupCoordinatorSyncTest {
         private val state = MutableStateFlow(initial)
         override val settings: Flow<UserSettings> = state
         override suspend fun getSettings(): UserSettings = state.value
+        fun getSettingsNow(): UserSettings = state.value
         fun update(newSettings: UserSettings) {
             state.value = newSettings
         }

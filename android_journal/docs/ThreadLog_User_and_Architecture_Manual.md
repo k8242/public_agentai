@@ -27,7 +27,7 @@
    - 3.5 [Sensitive Credential Guard & Masking Rules](#35-sensitive-credential-guard--masking-rules)
    - 3.6 [Visual Annotations & Header Layout](#36-visual-annotations--header-layout)
 4. [Technical Architecture & System Design](#4-technical-architecture--system-design)
-   - 4.1 [Module Decoupling (10 Gradle Modules)](#41-module-decoupling-10-gradle-modules)
+   - 4.1 [Module Decoupling (11 Gradle Modules)](#41-module-decoupling-11-gradle-modules)
    - 4.2 [Database & Storage Engine (Room + Bundled SQLite FTS5)](#42-database--storage-engine-room--bundled-sqlite-fts5)
    - 4.3 [Paging 3 Fixed Placeholder Architecture](#43-paging-3-fixed-placeholder-architecture)
    - 4.4 [3-Way Dry-Run Diff Engine](#44-3-way-dry-run-diff-engine)
@@ -108,6 +108,9 @@
 ### 2.8 Cloud Sync & Offline Backup
 - **Google Sheets & Drive Sync**: Stores structured notes in a 3-tab workbook (`Entries`, `TagTree`, `SyncMeta`) and images in `ThreadLog_Media/` via the minimal `drive.file` OAuth scope.
 - **3-Way Dry-Run Diff Engine**: Computes SHA-256 hashes across Local, Remote, and Base snapshots, presenting a diff modal before committing changes.
+- **Editing the Sheet by Hand**: Rows edited or added directly in Google Sheets are picked up by the next **Sync Now** or scheduled sync, and a note changed in both places is reported as a conflict. Deleting a whole row does not delete the note, which is written back on the next push; set its `deleted` cell to `true` instead. A manual one-way push overwrites the sheet without checking it.
+- **Wi-Fi Companion**: Serves the web client from the phone to a browser on the same Wi-Fi, paired with a 6-digit PIN. Traffic is unencrypted HTTP, so use it only on networks you trust. On Android 15+, the system stops the server after 6 hours in the background; start it again from the app.
+- **Standalone Web App**: The same web client, hosted on GitHub Pages, syncs directly with Google Sheets and Drive or works offline from backup files. It also has the Weekly Digest, which the Android app does not.
 - **Offline Codecs**: Export and import full journal databases as CSV, XLSX, or ZIP (JSON database + media directory) via Android SAF with zero cloud dependencies.
 
 ---
@@ -136,7 +139,7 @@ ThreadLog implements a custom single-pass parser ([`DefaultMessageParser.kt`](..
 ### 3.3 URL Parsing & Collapsible Domain Chips
 - URLs matching `http://` or `https://` are automatically detected, extracted from the raw body, and presented as compact, interactive domain chips (e.g., `github.com ↗`).
 - Trailing punctuation (`,`, `.`, `!`, `?`) and balanced parentheses are intelligently stripped from the URL.
-- When `offlineOnlyLinks` is disabled, `BookmarkTitleWorker` fetches the webpage's HTML `<title>` asynchronously in the background.
+- When `offlineOnlyLinks` is disabled, `BookmarkTitleWorker` fetches the page title and OpenGraph / Twitter Card metadata in the background and caches a preview thumbnail.
 
 ### 3.4 Image Compression & Storage Architecture
 - Attached or pasted images pass through [`AndroidMediaCompressor.kt`](../core/media/src/main/kotlin/io/github/k8242/threadlog/core/media/AndroidMediaCompressor.kt).
@@ -174,6 +177,7 @@ flowchart TD
         SEARCH[":feature:search (Two-Tier Hybrid FTS5)"]
         BACKUP[":feature:backup (Sheets, Drive, SAF Diff Engine)"]
         AUTOTAG[":feature:autotag (Rules & Review Drawer)"]
+        COMPANION[":feature:companion (Wi-Fi Companion Server)"]
     end
 
     subgraph Core ["Core Infrastructure Layer"]
@@ -183,18 +187,19 @@ flowchart TD
         MODEL[":core:model (Domain Models, Enums, Service SPIs)"]
     end
 
-    APP --> CHAT & VIEWS & SEARCH & BACKUP & AUTOTAG
+    APP --> CHAT & VIEWS & SEARCH & BACKUP & AUTOTAG & COMPANION
     CHAT --> DATA & MEDIA & PARSER & MODEL
     VIEWS --> DATA & MODEL
     SEARCH --> DATA & MODEL
     BACKUP --> DATA & MEDIA & MODEL
     AUTOTAG --> DATA & PARSER & MODEL
+    COMPANION --> DATA & MEDIA & PARSER & MODEL
     DATA --> MODEL
     MEDIA --> MODEL
     PARSER --> MODEL
 ```
 
-### 4.1 Module Decoupling (10 Gradle Modules)
+### 4.1 Module Decoupling (11 Gradle Modules)
 The project enforces strict separation with **zero feature-to-feature dependencies**:
 - **`:core:model`**: Pure JVM library with zero Android dependencies. Contains immutable entities, enums, AST nodes, and SPI contracts.
 - **`:core:parser`**: Pure JVM parser for WhatsApp formatting, URL regex, tag trigger detection, and credential guards.
@@ -206,7 +211,7 @@ The project enforces strict separation with **zero feature-to-feature dependenci
 ### 4.2 Database & Storage Engine (Room + Bundled SQLite FTS5)
 - Uses **Room 2.8.5** with **`BundledSQLiteDriver`**, ensuring identical C-level SQLite behavior across all Android OEM versions (bypassing vendor SQLite quirks).
 - **FTS5 Integration**: An external content FTS5 virtual table indexes `body_plain` and associated tag paths for sub-millisecond prefix and full-text queries.
-- **Database Migrations**: Incremental, non-destructive migrations (`MIGRATION_1_2` through `MIGRATION_3_4`) handle schema evolutions (reactions JSON, task priorities, highlight flags, archive timestamps).
+- **Database Migrations**: Incremental, non-destructive migrations (`MIGRATION_1_2` through `MIGRATION_4_5`) handle schema evolutions (reactions JSON, task priorities, highlight flags, archive timestamps, link preview metadata).
 
 ### 4.3 Paging 3 Fixed Placeholder Architecture
 In reverse-anchored feeds (`reverseLayout = true`), toggling a task in historical notes often causes index collapse in naive Paging 3 setups. ThreadLog configures:
@@ -275,53 +280,18 @@ A thorough audit of the codebase, planning artifacts, and issue trackers reveals
 - **Taxonomy Engine**: Multi-root tag trees, leaf disambiguation, 11 tag color palettes, 4 tag sort orders, sub-tag tabs, and multi-select batch tagging.
 - **Security & Privacy**: `SensitiveCredentialGuard` keyword engine, `xxxx` masking exception, 1-tap "Mask xxxx" UI remediation, and public repository gitignore rules.
 - **Search & Views**: Two-Tier Hybrid Search (Tier A stepper + Tier B context window), Compact Weekly View with 140-char truncation, and Monthly Calendar View with density dots.
+- **Links & Web Access**: OpenGraph link previews with cached thumbnails, the Wi-Fi Companion server, and the standalone web app.
 - **Import & Backup**: Native WhatsApp chat export parser & review screen, 3-tab Google Sheets sync, `ThreadLog_Media/` Drive sync, 3-way Dry-Run Diff Engine, and offline SAF CSV/XLSX/ZIP codecs.
 
 ---
 
-### B. Pending Implementation & Architectural SPI Hooks
+### B. Not Implemented
 
-The following items are either architectural hooks designed for future extension, external setup requirements, or deferred features:
+Planned work and known bugs are tracked in [GitHub issues](https://github.com/k8242/public_agentai/issues), not here. At the time of writing, these are not built:
 
-```mermaid
-flowchart TD
-    subgraph Pending ["Pending Implementation & Expansion Hooks"]
-        P1["1. AutoTagProvider SPI (On-Device ML / LLM)"]
-        P2["2. Google Cloud OAuth Web Client ID Provisioning"]
-        P3["3. Rich OpenGraph Thumbnail & Metadata Scraper"]
-        P4["4. Audio Voice Notes & Video Media Pipelines"]
-        P5["5. Real-Time P2P CRDT Sync & Companion Web Client"]
-        P6["6. Client-Side AES-GCM Backup Encryption"]
-    end
-    
-    P1 -. "Pluggable SPI exists in :core:model" .-> AUTOTAG[":feature:autotag"]
-    P2 -. "Requires user setup in local.properties" .-> BACKUP[":feature:backup"]
-    P3 -. "BookmarkTitleWorker captures title only" .-> CHAT[":feature:chat"]
-    P4 -. "AndroidMediaCompressor is image-only" .-> MEDIA[":core:media"]
-    P5 -. "Current sync is batch 3-way diff" .-> BACKUP
-    P6 -. "Current backups rely on Drive/SAF security" .-> BACKUP
-```
+- **AI auto-tagging**: `AutoTagProvider` in `:core:model` is pluggable, but only the offline rule-based `OfflineRuleAutoTagger` exists.
+- **Audio and video notes**: The media pipeline handles still images only.
+- **Backup encryption**: Exported CSV, XLSX, and ZIP files and the Google Sheet are not encrypted by the app.
+- **Weekly Digest on Android**: Available only in the standalone web app.
 
-1. **AutoTagProvider ML / On-Device LLM Provider (`:feature:autotag`)**:
-   - *Current State*: The system defines a pluggable `AutoTagProvider` SPI in `:core:model/contract/ServiceContracts.kt`, currently bound via Hilt to `OfflineRuleAutoTagger` (deterministic keyword, domain, and regex matching).
-   - *Pending Implementation*: Implementing an on-device neural or LLM provider (such as Gemini Nano via Android AICore) to generate semantic tag suggestions without cloud transmission.
-
-2. **Google Cloud OAuth Web Client ID Provisioning (`:feature:backup`)**:
-   - *Current State*: All OkHttp REST clients and Sheets/Drive sync routines are fully implemented. However, because `public_agentai` is a public open-source repository, no default Google Client ID/secret is committed.
-   - *Pending Action*: End-users wishing to use Google Sheets/Drive cloud sync must manually configure a Google Cloud project with the `drive.file` scope and supply `GOOGLE_WEB_CLIENT_ID` in their local `local.properties`. (Offline SAF CSV/XLSX/ZIP export works immediately with zero configuration).
-
-3. **Rich OpenGraph Link Previews (`:feature:chat`)**:
-   - *Current State*: `BookmarkTitleWorker` extracts URLs and asynchronously scrapes `<title>` tags over HTTP (with an offline-only toggle).
-   - *Pending Implementation*: Parsing rich OpenGraph metadata (`og:image`, `og:description`, `twitter:card`) and caching external link preview thumbnails.
-
-4. **Audio Voice Notes & Video Media Pipelines (`:core:media`)**:
-   - *Current State*: The media pipeline (`AndroidMediaCompressor` and `FileMediaStorage`) is specialized for still photos (EXIF orientation correction, <= 2048px downscaling, <= 640 KiB lossy WebP compression).
-   - *Pending Implementation*: Media recording/compression pipelines for audio voice memos (`.m4a` / Opus) and short video clips.
-
-5. **Real-Time Peer-to-Peer CRDT Sync & Companion Web Client**:
-   - *Current State*: Sync is asynchronous and workbook-based via 3-way diff against Google Sheets or SAF files.
-   - *Pending Implementation*: Real-time peer-to-peer synchronization (e.g., using CRDTs over WebRTC) and a desktop web application interface.
-
-6. **Client-Side At-Rest Encryption for Backups (`:feature:backup`)**:
-   - *Current State*: Notes are protected in-memory by `SensitiveCredentialGuard`, and cloud backups are scoped to the user's private Google account.
-   - *Pending Implementation*: Optional password-derived AES-256-GCM encryption for exported ZIP, CSV, and XLSX backup files.
+Google Sheets and Drive sync is built, but needs your own Google Cloud OAuth client. Enter its ID in **Backup & Restore**, or supply `GOOGLE_WEB_CLIENT_ID` at build time. Offline export needs no setup.

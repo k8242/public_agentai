@@ -103,7 +103,8 @@ class CompanionServerManager @Inject constructor(
         }
     }
 
-    fun stopServer() {
+    /** Stops the server. [errorMessage], when set, tells the user why it stopped without them asking. */
+    fun stopServer(errorMessage: String? = null) {
         httpServer.stop()
         _state.update {
             it.copy(
@@ -111,7 +112,7 @@ class CompanionServerManager @Inject constructor(
                 lanUrl = "",
                 allLanUrls = emptyList(),
                 activeClients = 0,
-                errorMessage = null,
+                errorMessage = errorMessage,
             )
         }
         runCatching {
