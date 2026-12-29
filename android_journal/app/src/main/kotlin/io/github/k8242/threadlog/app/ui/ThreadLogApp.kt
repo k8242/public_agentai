@@ -43,6 +43,7 @@ import io.github.k8242.threadlog.feature.companion.ui.CompanionScreen
 import io.github.k8242.threadlog.feature.search.context.ContextWindowScreen
 import io.github.k8242.threadlog.feature.search.ui.SearchScreen
 import io.github.k8242.threadlog.feature.views.calendar.CalendarScreen
+import io.github.k8242.threadlog.feature.views.summary.WeeklySummaryScreen
 import io.github.k8242.threadlog.feature.views.weekly.CompactWeeklyScreen
 import kotlinx.coroutines.launch
 
@@ -214,7 +215,18 @@ fun ThreadLogApp(
                     onOpenContextWindow = { entryId ->
                         navController.navigate(ThreadLogRoute.ContextWindow(anchorEntryId = entryId))
                     },
+                    onOpenSummary = { localDate ->
+                        navController.navigate(ThreadLogRoute.WeeklySummary(anchorDate = localDate))
+                    },
                     onOpenDrawer = ::openDrawer,
+                )
+            }
+
+            composable<ThreadLogRoute.WeeklySummary> { entry ->
+                val args = entry.toRoute<ThreadLogRoute.WeeklySummary>()
+                WeeklySummaryScreen(
+                    anchorDate = args.anchorDate,
+                    onNavigateBack = { navController.popBackStack() },
                 )
             }
 

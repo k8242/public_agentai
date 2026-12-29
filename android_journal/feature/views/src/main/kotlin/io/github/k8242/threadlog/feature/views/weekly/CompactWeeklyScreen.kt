@@ -80,6 +80,7 @@ import io.github.k8242.threadlog.feature.views.common.sanitizeSingleLinePreview
 fun CompactWeeklyScreen(
     onOpenEntryInChat: (entryId: String, localDate: String) -> Unit = { _, _ -> },
     onOpenContextWindow: (entryId: String) -> Unit = {},
+    onOpenSummary: (localDate: String) -> Unit = {},
     onOpenDrawer: () -> Unit = {},
     modifier: Modifier = Modifier,
     viewModel: CompactWeeklyViewModel = hiltViewModel(),
@@ -91,6 +92,7 @@ fun CompactWeeklyScreen(
         onCollapseAll = viewModel::collapseAll,
         onOpenEntryInChat = onOpenEntryInChat,
         onOpenContextWindow = onOpenContextWindow,
+        onOpenSummary = onOpenSummary,
         onOpenDrawer = onOpenDrawer,
         modifier = modifier,
     )
@@ -107,6 +109,7 @@ fun CompactWeeklyScreen(
     onCollapseAll: () -> Unit,
     onOpenEntryInChat: (entryId: String, localDate: String) -> Unit = { _, _ -> },
     onOpenContextWindow: (entryId: String) -> Unit = {},
+    onOpenSummary: (localDate: String) -> Unit = {},
     onOpenDrawer: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
@@ -171,6 +174,7 @@ fun CompactWeeklyScreen(
                             WeekHeaderBand(
                                 weekLabel = week.weekLabel,
                                 entryCount = week.entryCount,
+                                onOpenSummary = { onOpenSummary(week.days.first().dayKey) },
                             )
                         }
 
@@ -246,6 +250,7 @@ private fun WeeklyEmptyState(
 private fun WeekHeaderBand(
     weekLabel: String,
     entryCount: Int,
+    onOpenSummary: () -> Unit,
 ) {
     Surface(
         modifier = Modifier.fillMaxWidth(),
@@ -254,9 +259,8 @@ private fun WeekHeaderBand(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 10.dp),
+                .padding(start = 16.dp, end = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             Text(
                 text = weekLabel,
@@ -278,6 +282,9 @@ private fun WeekHeaderBand(
                     fontWeight = FontWeight.Medium,
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
                 )
+            }
+            TextButton(onClick = onOpenSummary) {
+                Text(text = "Summary")
             }
         }
     }
