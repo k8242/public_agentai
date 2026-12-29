@@ -4,6 +4,7 @@
 package io.github.k8242.threadlog.feature.views.summary
 
 import android.content.Intent
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,6 +22,7 @@ import androidx.compose.material.icons.outlined.ChevronLeft
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -29,19 +31,27 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -49,6 +59,10 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.github.k8242.threadlog.core.model.WeekReview
+import io.github.k8242.threadlog.core.model.WeekReviewChangeKind
+import io.github.k8242.threadlog.core.model.label
+import io.github.k8242.threadlog.feature.views.common.reviewChangedColor
 import kotlinx.coroutines.launch
 
 /** Stateful weekly summary for the week containing [anchorDate] (`YYYY-MM-DD`). */
@@ -74,6 +88,21 @@ fun WeeklySummaryScreen(
         }
     }
 
+    // Copying or sharing can't tell whether the text arrived anywhere, so offer the mark instead of setting it.
+    suspend fun offerReview(summary: WeeklySummary, message: String) {
+        snackbarHostState.currentSnackbarData?.dismiss()
+        if (uiState.review?.isCurrent == true) {
+            snackbarHostState.showSnackbar(message)
+            return
+        }
+        val result = snackbarHostState.showSnackbar(
+            message = message,
+            actionLabel = "Mark reviewed",
+            duration = SnackbarDuration.Long,
+        )
+        if (result == SnackbarResult.ActionPerformed) viewModel.setReviewed(summary, true)
+    }
+
     WeeklySummaryScreen(
         uiState = uiState,
         snackbarHostState = snackbarHostState,
@@ -83,7 +112,7 @@ fun WeeklySummaryScreen(
         onSelectTemplate = viewModel::selectTemplate,
         onCopy = { summary ->
             clipboard.setText(AnnotatedString(summary.text))
-            scope.launch { snackbarHostState.showSnackbar("Copied summary") }
+            scope.launch { offerReview(summary, "Copied summary") }
         },
         onShare = { summary ->
             val send = Intent(Intent.ACTION_SEND)
@@ -91,8 +120,10 @@ fun WeeklySummaryScreen(
                 .putExtra(Intent.EXTRA_SUBJECT, summary.calendar.title)
                 .putExtra(Intent.EXTRA_TEXT, summary.text)
             context.startActivity(Intent.createChooser(send, null))
+            scope.launch { offerReview(summary, "Shared summary?") }
         },
         onSaveAsNote = viewModel::saveAsNote,
+        onSetReviewed = viewModel::setReviewed,
         modifier = modifier,
     )
 }
@@ -110,6 +141,7 @@ fun WeeklySummaryScreen(
     onCopy: (WeeklySummary) -> Unit,
     onShare: (WeeklySummary) -> Unit,
     onSaveAsNote: (WeeklySummary) -> Unit,
+    onSetReviewed: (WeeklySummary, Boolean) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val summary = uiState.summary
@@ -184,6 +216,13 @@ fun WeeklySummaryScreen(
                     )
                 }
             }
+            if (exportable != null) {
+                ReviewedToggle(
+                    summary = exportable,
+                    review = uiState.review,
+                    onSetReviewed = { onSetReviewed(exportable, it) },
+                )
+            }
             HorizontalDivider(modifier = Modifier.padding(top = 4.dp))
 
             if (exportable == null) {
@@ -240,6 +279,77 @@ private fun WeekNavigator(
         IconButton(onClick = onNextWeek) {
             Icon(imageVector = Icons.Outlined.ChevronRight, contentDescription = "Next week")
         }
+    }
+}
+
+@Composable
+private fun ReviewedToggle(
+    summary: WeeklySummary,
+    review: WeekReview?,
+    onSetReviewed: (Boolean) -> Unit,
+) {
+    var showChanges by remember(summary.calendar.monday) { mutableStateOf(false) }
+    val isReviewed = review?.isCurrent == true
+    val hasChanges = review != null && !review.isCurrent
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .clickable(enabled = hasChanges, onClickLabel = "Show what changed") { showChanges = true },
+        ) {
+            Text(text = "Reviewed", style = MaterialTheme.typography.bodyMedium)
+            Text(
+                text = if (review == null || isReviewed) {
+                    val reviewedNotes = summary.entries.count { it.review?.isCurrent == true }
+                    val progress = "$reviewedNotes of ${counted(summary.entries.size, "note")} reviewed"
+                    if (review == null) progress else "${review.label()} \u00B7 $progress"
+                } else {
+                    "${review.label()}. Tap to see them."
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = if (hasChanges) reviewChangedColor() else MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Switch(
+            checked = isReviewed,
+            onCheckedChange = onSetReviewed,
+            modifier = Modifier.semantics { contentDescription = "Reviewed" },
+        )
+    }
+
+    if (showChanges && review != null && hasChanges) {
+        AlertDialog(
+            onDismissRequest = { showChanges = false },
+            confirmButton = { TextButton(onClick = { showChanges = false }) { Text(text = "Close") } },
+            title = { Text(text = "Changed since review") },
+            text = {
+                LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    items(items = review.changes, key = { it.entryId }) { change ->
+                        Column {
+                            Text(
+                                text = when (change.kind) {
+                                    WeekReviewChangeKind.ADDED -> "Added"
+                                    WeekReviewChangeKind.CHANGED -> "Changed"
+                                    WeekReviewChangeKind.REMOVED -> "Removed"
+                                },
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                            Text(
+                                text = change.preview.ifEmpty { "(No text)" },
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
+                        }
+                    }
+                }
+            },
+        )
     }
 }
 

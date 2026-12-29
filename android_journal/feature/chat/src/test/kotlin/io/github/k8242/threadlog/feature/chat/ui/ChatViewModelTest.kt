@@ -15,6 +15,7 @@ import io.github.k8242.threadlog.core.model.CompactEntrySummary
 import io.github.k8242.threadlog.core.model.Entry
 import io.github.k8242.threadlog.core.model.EntryTag
 import io.github.k8242.threadlog.core.model.EntryWithDetails
+import io.github.k8242.threadlog.core.model.ReviewFilter
 import io.github.k8242.threadlog.core.model.Tag
 import io.github.k8242.threadlog.core.model.TagColorPreset
 import io.github.k8242.threadlog.core.model.TagRootCategory
@@ -937,6 +938,34 @@ class ChatViewModelTest {
     }
 
     @Test
+    fun reviewFilters_replaceEachOther_andKeepOtherFilters() = runTest(testDispatcher) {
+        val vm = createViewModel()
+        advanceUntilIdle()
+        vm.toggleAllHideTodos()
+
+        vm.toggleAllReviewFilter(ReviewFilter.NOT_REVIEWED)
+        vm.toggleAllReviewFilter(ReviewFilter.CHANGED)
+        assertThat(vm.uiState.value.activeFilter)
+            .isEqualTo(ChatFeedFilter.All(hideTodos = true, reviewFilter = ReviewFilter.CHANGED))
+
+        vm.toggleAllReviewFilter(ReviewFilter.CHANGED)
+        assertThat(vm.uiState.value.activeFilter).isEqualTo(ChatFeedFilter.All(hideTodos = true))
+    }
+
+    @Test
+    fun markingSelectedNotesReviewed_updatesThemTogether() = runTest(testDispatcher) {
+        val vm = createViewModel()
+        advanceUntilIdle()
+        vm.enterSelectionMode("e-1")
+        vm.toggleEntrySelection("e-2")
+
+        vm.batchSetReviewed(true)
+        advanceUntilIdle()
+
+        assertThat(entryRepo.reviewUpdates).containsExactly(listOf("e-1", "e-2") to true)
+    }
+
+    @Test
     fun multiSelect_buildCopiedTextForSelected_resolvesMissingIdsSortsChronologicallyAndFormats() = runTest(testDispatcher) {
         val vm = createViewModel()
         advanceUntilIdle()
@@ -1211,6 +1240,7 @@ class ChatViewModelTest {
         val taskStatusUpdates = mutableListOf<Pair<String, TaskStatus>>()
         val taskPriorityUpdates = mutableListOf<Pair<String, TaskPriority>>()
         val highlightUpdates = mutableListOf<Pair<String, Boolean>>()
+        val reviewUpdates = mutableListOf<Pair<List<String>, Boolean>>()
         val archivedUpdates = mutableListOf<Pair<String, Boolean>>()
         val metadataUpdates = mutableListOf<MetadataUpdateCall>()
         val reactionToggles = mutableListOf<Pair<String, String>>()
@@ -1343,6 +1373,14 @@ class ChatViewModelTest {
             highlighted: Boolean,
         ) {
             highlightUpdates += entryId to highlighted
+        }
+
+        override suspend fun setReviewed(
+            entryIds: List<String>,
+            reviewed: Boolean,
+            nowMs: Long,
+        ) {
+            reviewUpdates += entryIds to reviewed
         }
 
         override suspend fun setArchived(

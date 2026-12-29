@@ -16,6 +16,7 @@ import io.github.k8242.threadlog.core.data.local.dao.AttachmentDao
 import io.github.k8242.threadlog.core.data.local.dao.AutoTagRuleDao
 import io.github.k8242.threadlog.core.data.local.dao.BookmarkDao
 import io.github.k8242.threadlog.core.data.local.dao.EntryDao
+import io.github.k8242.threadlog.core.data.local.dao.ReviewDao
 import io.github.k8242.threadlog.core.data.local.dao.SyncStateDao
 import io.github.k8242.threadlog.core.data.local.dao.TagDao
 import io.github.k8242.threadlog.core.data.local.entity.AttachmentEntity
@@ -23,8 +24,10 @@ import io.github.k8242.threadlog.core.data.local.entity.AutoTagRuleEntity
 import io.github.k8242.threadlog.core.data.local.entity.BookmarkEntity
 import io.github.k8242.threadlog.core.data.local.entity.EntryEntity
 import io.github.k8242.threadlog.core.data.local.entity.EntryTagEntity
+import io.github.k8242.threadlog.core.data.local.entity.NoteReviewEntity
 import io.github.k8242.threadlog.core.data.local.entity.SyncEntryHashEntity
 import io.github.k8242.threadlog.core.data.local.entity.TagEntity
+import io.github.k8242.threadlog.core.data.local.entity.WeekReviewEntity
 
 @Database(
     entities = [
@@ -35,8 +38,10 @@ import io.github.k8242.threadlog.core.data.local.entity.TagEntity
         AttachmentEntity::class,
         AutoTagRuleEntity::class,
         SyncEntryHashEntity::class,
+        NoteReviewEntity::class,
+        WeekReviewEntity::class,
     ],
-    version = 5,
+    version = 6,
     exportSchema = true,
 )
 abstract class ThreadLogDatabase : RoomDatabase() {
@@ -46,6 +51,7 @@ abstract class ThreadLogDatabase : RoomDatabase() {
     abstract fun attachmentDao(): AttachmentDao
     abstract fun autoTagRuleDao(): AutoTagRuleDao
     abstract fun syncStateDao(): SyncStateDao
+    abstract fun reviewDao(): ReviewDao
 
     companion object {
         const val DATABASE_NAME: String = "threadlog.db"
@@ -117,6 +123,28 @@ abstract class ThreadLogDatabase : RoomDatabase() {
                 )
                 connection.execSQL(
                     "ALTER TABLE bookmarks ADD COLUMN metadata_fetched_at_ms INTEGER DEFAULT NULL",
+                )
+            }
+        }
+
+        val MIGRATION_5_6: Migration = object : Migration(5, 6) {
+            override fun migrate(connection: SQLiteConnection) {
+                connection.execSQL(
+                    "CREATE TABLE IF NOT EXISTS note_reviews (" +
+                        "entry_id TEXT NOT NULL, " +
+                        "is_reviewed INTEGER NOT NULL, " +
+                        "marked_at_ms INTEGER NOT NULL, " +
+                        "reviewed_fingerprint TEXT NOT NULL, " +
+                        "current_fingerprint TEXT NOT NULL, " +
+                        "PRIMARY KEY(entry_id))",
+                )
+                connection.execSQL(
+                    "CREATE TABLE IF NOT EXISTS week_reviews (" +
+                        "week_start TEXT NOT NULL, " +
+                        "is_reviewed INTEGER NOT NULL, " +
+                        "marked_at_ms INTEGER NOT NULL, " +
+                        "note_fingerprints_json TEXT NOT NULL, " +
+                        "PRIMARY KEY(week_start))",
                 )
             }
         }

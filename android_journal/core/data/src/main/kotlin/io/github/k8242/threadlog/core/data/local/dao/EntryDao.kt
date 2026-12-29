@@ -36,6 +36,15 @@ private const val NOT_HIDDEN_PLACEHOLDER_E =
         "'this message was deleted', 'this message was deleted.'" +
         ") AND NOT ($CLEAN_PLACEHOLDER_BODY_E LIKE '<attached:%>' AND instr($CLEAN_PLACEHOLDER_BODY_E, char(10)) = 0)))"
 
+/** Matches a `ReviewFilter` name against a note's review mark. */
+private const val MATCHES_REVIEW_FILTER_E =
+    "(:reviewFilter = 'ANY' " +
+        "OR (:reviewFilter = 'NOT_REVIEWED' AND NOT EXISTS (" +
+        "SELECT 1 FROM note_reviews r WHERE r.entry_id = e.id AND r.is_reviewed = 1)) " +
+        "OR (:reviewFilter = 'CHANGED' AND EXISTS (" +
+        "SELECT 1 FROM note_reviews r WHERE r.entry_id = e.id AND r.is_reviewed = 1 " +
+        "AND r.reviewed_fingerprint <> r.current_fingerprint)))"
+
 private const val PRIORITY_RANK_E =
     "CASE e.task_priority WHEN 'HIGH' THEN 3 WHEN 'MEDIUM' THEN 2 WHEN 'LOW' THEN 1 ELSE 0 END"
 
@@ -100,6 +109,9 @@ interface EntryDao {
     @Query("SELECT * FROM entries ORDER BY created_at_ms ASC, id ASC")
     suspend fun getAll(): List<EntryEntity>
 
+    @Query("SELECT EXISTS (SELECT 1 FROM entries e WHERE e.id = :entryId AND $MATCHES_REVIEW_FILTER_E)")
+    suspend fun entryMatchesReviewFilter(entryId: String, reviewFilter: String): Boolean
+
     @Query("SELECT id FROM entries WHERE deleted_at_ms IS NULL")
     suspend fun getAllActiveIds(): List<String>
 
@@ -117,6 +129,7 @@ interface EntryDao {
                 AND et.state IN ('USER', 'AUTO_PROMOTED')
           ))
           AND (:hideTodos = 0 OR e.task_status = 'NONE')
+          AND $MATCHES_REVIEW_FILTER_E
         ORDER BY e.created_at_ms DESC, e.id DESC
         """,
     )
@@ -124,6 +137,7 @@ interface EntryDao {
         includeHidden: Boolean = false,
         untaggedOnly: Boolean = false,
         hideTodos: Boolean = false,
+        reviewFilter: String = "ANY",
     ): PagingSource<Int, EntryEntity>
 
     @Query(
@@ -234,6 +248,7 @@ interface EntryDao {
                 AND et.state IN ('USER', 'AUTO_PROMOTED')
           ))
           AND (:hideTodos = 0 OR e.task_status = 'NONE')
+          AND $MATCHES_REVIEW_FILTER_E
         ORDER BY e.created_at_ms DESC, e.id DESC
         LIMIT :limit OFFSET :offset
         """,
@@ -242,6 +257,7 @@ interface EntryDao {
         includeHiddenPlaceholders: Boolean,
         untaggedOnly: Boolean,
         hideTodos: Boolean,
+        reviewFilter: String = "ANY",
         limit: Int,
         offset: Int,
     ): List<EntryEntity>
@@ -407,6 +423,7 @@ interface EntryDao {
                 AND et.state IN ('USER', 'AUTO_PROMOTED')
           ))
           AND (:hideTodos = 0 OR e.task_status = 'NONE')
+          AND $MATCHES_REVIEW_FILTER_E
           AND (
               e.created_at_ms > :targetCreatedAtMs
               OR (e.created_at_ms = :targetCreatedAtMs AND e.id > :targetId)
@@ -419,6 +436,7 @@ interface EntryDao {
         includeHidden: Boolean,
         untaggedOnly: Boolean = false,
         hideTodos: Boolean = false,
+        reviewFilter: String = "ANY",
     ): Int
 
     @Query(
@@ -557,6 +575,7 @@ interface EntryDao {
                 AND et.state IN ('USER', 'AUTO_PROMOTED')
           ))
           AND (:hideTodos = 0 OR e.task_status = 'NONE')
+          AND $MATCHES_REVIEW_FILTER_E
           AND e.local_date <= :localDate
         ORDER BY e.local_date DESC, e.created_at_ms DESC, e.id DESC
         LIMIT 1
@@ -567,6 +586,7 @@ interface EntryDao {
         includeHidden: Boolean,
         untaggedOnly: Boolean = false,
         hideTodos: Boolean = false,
+        reviewFilter: String = "ANY",
     ): EntryEntity?
 
     @Query(
@@ -661,6 +681,7 @@ interface EntryDao {
                 AND et.state IN ('USER', 'AUTO_PROMOTED')
           ))
           AND (:hideTodos = 0 OR e.task_status = 'NONE')
+          AND $MATCHES_REVIEW_FILTER_E
         GROUP BY e.local_date
         ORDER BY MAX(e.created_at_ms) DESC, e.local_date DESC
         """,
@@ -669,6 +690,7 @@ interface EntryDao {
         includeHidden: Boolean,
         untaggedOnly: Boolean = false,
         hideTodos: Boolean = false,
+        reviewFilter: String = "ANY",
     ): Flow<List<TimelineDateBucketProjection>>
 
     @Query(

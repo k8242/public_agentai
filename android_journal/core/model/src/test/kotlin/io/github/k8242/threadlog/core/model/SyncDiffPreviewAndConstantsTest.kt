@@ -82,6 +82,8 @@ class SyncDiffPreviewAndConstantsTest {
         assertThat(onlyDeleted.isEmpty).isFalse()
         assertThat(onlyDeleted.hasConflicts).isFalse()
 
+        assertThat(basePreview().copy(reviewChangesCount = 1).isEmpty).isFalse()
+
         val onlyTagChanges = basePreview(tagChangesCount = 1)
         assertThat(onlyTagChanges.isEmpty).isFalse()
         assertThat(onlyTagChanges.hasConflicts).isFalse()

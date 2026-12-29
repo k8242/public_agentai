@@ -44,6 +44,8 @@ import androidx.compose.ui.unit.dp
 import io.github.k8242.threadlog.core.model.EntryWithDetails
 import io.github.k8242.threadlog.core.model.TaskPriority
 import io.github.k8242.threadlog.core.model.TaskStatus
+import io.github.k8242.threadlog.core.model.formatReviewTime
+import io.github.k8242.threadlog.core.model.label
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -156,6 +158,13 @@ fun MessageDetailsSheet(
                             ?.takeIf { it > entry.createdAtMs }
                             ?.let { formatBackdateChipLabel(it, entry.zoneId) }
                             ?: "Never",
+                    )
+                    DetailInfoRow(
+                        label = "Reviewed",
+                        value = when (val review = entryWithDetails.review) {
+                            null -> "No"
+                            else -> if (review.isCurrent) formatReviewTime(review.markedAtMs) else "No. ${review.label()}"
+                        },
                     )
                     DetailInfoRow(
                         label = "Attachments",

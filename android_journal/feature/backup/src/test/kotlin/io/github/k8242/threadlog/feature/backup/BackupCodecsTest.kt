@@ -8,9 +8,12 @@ import io.github.k8242.threadlog.core.model.Attachment
 import io.github.k8242.threadlog.core.model.BackupWorkbook
 import io.github.k8242.threadlog.core.model.Entry
 import io.github.k8242.threadlog.core.model.EntryWithDetails
+import io.github.k8242.threadlog.core.model.NoteReviewRecord
+import io.github.k8242.threadlog.core.model.ReviewBackup
 import io.github.k8242.threadlog.core.model.SheetEntryRow
 import io.github.k8242.threadlog.core.model.SheetTagRow
 import io.github.k8242.threadlog.core.model.SyncMetaRecord
+import io.github.k8242.threadlog.core.model.WeekReviewRecord
 import io.github.k8242.threadlog.core.model.contract.MediaCompressor
 import io.github.k8242.threadlog.core.model.contract.MediaStorage
 import io.github.k8242.threadlog.core.model.contract.PendingAttachment
@@ -194,6 +197,13 @@ class BackupCodecsTest {
             tags = emptyList(),
             deviceId = "dev-1",
             exportIso = "2026-11-20T12:00:00Z",
+        ).copy(
+            reviews = ReviewBackup(
+                notes = listOf(NoteReviewRecord("e-zip-1", isReviewed = true, markedAtMs = 5L, fingerprint = "open:ab")),
+                weeks = listOf(
+                    WeekReviewRecord("2026-11-16", isReviewed = false, markedAtMs = 6L, noteFingerprints = mapOf("e-zip-1" to "cd")),
+                ),
+            ),
         )
 
         val zipOut = ByteArrayOutputStream()

@@ -108,6 +108,7 @@ data class EntryWithDetails(
     val attachments: List<Attachment>,
     val replyPreview: ReplyPreview? = null,
     val dailyOrdinal: Int = 0,
+    val review: NoteReview? = null,    // Null when not marked reviewed
 ) {
     val visibleTags: List<EntryTag>
         get() = tags.filter { it.state == TagState.USER || it.state == TagState.AUTO_PROMOTED }
@@ -163,6 +164,7 @@ sealed interface ChatFeedFilter {
     data class All(
         val untaggedOnly: Boolean = false,
         val hideTodos: Boolean = false,
+        val reviewFilter: ReviewFilter = ReviewFilter.ANY,
     ) : ChatFeedFilter
 
     data class Todos(

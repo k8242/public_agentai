@@ -98,6 +98,7 @@ import androidx.paging.compose.collectAsLazyPagingItems
 import androidx.paging.compose.itemKey
 import io.github.k8242.threadlog.core.model.ChatFeedFilter
 import io.github.k8242.threadlog.core.model.EntryWithDetails
+import io.github.k8242.threadlog.core.model.ReviewFilter
 import io.github.k8242.threadlog.core.model.Tag
 import io.github.k8242.threadlog.core.model.TagColorPreset
 import io.github.k8242.threadlog.core.model.TagSortOrder
@@ -362,6 +363,10 @@ fun ChatScreen(
                                     viewModel.toggleAllHideTodos()
                                     onFilterChanged(viewModel.uiState.value.activeFilter)
                                 },
+                                onToggleReviewFilter = { reviewFilter ->
+                                    viewModel.toggleAllReviewFilter(reviewFilter)
+                                    onFilterChanged(viewModel.uiState.value.activeFilter)
+                                },
                             )
                         }
 
@@ -439,15 +444,19 @@ fun ChatScreen(
                     (loadedSelected.isNotEmpty() && loadedSelected.all { it.entry.isArchived })
                 val allLoadedHighlighted = loadedSelected.isNotEmpty() &&
                     loadedSelected.all { it.entry.isHighlighted }
+                val allLoadedReviewed = loadedSelected.isNotEmpty() &&
+                    loadedSelected.all { it.review?.isCurrent == true }
 
                 MultiSelectBottomBar(
                     isArchivedSelection = isArchivedSelection,
                     allSelectedHighlighted = allLoadedHighlighted,
+                    allSelectedReviewed = allLoadedReviewed,
                     onCopy = copySelectedEntries,
                     onOpenTags = { tagPickerTarget = TagPickerTarget.BatchSelected },
                     onSetTaskStatus = viewModel::batchSetTaskStatus,
                     onSetTaskPriority = viewModel::batchSetTaskPriority,
                     onToggleHighlight = { viewModel.batchSetHighlighted(!allLoadedHighlighted) },
+                    onToggleReviewed = { viewModel.batchSetReviewed(!allLoadedReviewed) },
                     onArchiveOrUnarchive = {
                         if (isArchivedSelection) {
                             viewModel.batchUnarchive()
@@ -580,6 +589,7 @@ fun ChatScreen(
                                     viewModel.setEntryTaskPriority(item.entry.id, priority)
                                 },
                                 onToggleHighlight = { viewModel.toggleHighlighted(item.entry) },
+                                onToggleReviewed = { viewModel.toggleReviewed(item) },
                                 onToggleArchive = {
                                     if (item.entry.isArchived) {
                                         viewModel.unarchiveEntry(item.entry.id)
@@ -1047,11 +1057,13 @@ private fun MultiSelectTopBar(
 private fun MultiSelectBottomBar(
     isArchivedSelection: Boolean,
     allSelectedHighlighted: Boolean,
+    allSelectedReviewed: Boolean,
     onCopy: () -> Unit,
     onOpenTags: () -> Unit,
     onSetTaskStatus: (TaskStatus) -> Unit,
     onSetTaskPriority: (TaskPriority) -> Unit,
     onToggleHighlight: () -> Unit,
+    onToggleReviewed: () -> Unit,
     onArchiveOrUnarchive: () -> Unit,
     onDelete: () -> Unit,
 ) {
@@ -1161,6 +1173,11 @@ private fun MultiSelectBottomBar(
                     onClick = onToggleHighlight,
                 )
                 BatchActionButton(
+                    icon = Icons.Outlined.Visibility,
+                    label = if (allSelectedReviewed) "Unreview" else "Reviewed",
+                    onClick = onToggleReviewed,
+                )
+                BatchActionButton(
                     icon = if (isArchivedSelection) Icons.Outlined.Unarchive else Icons.Outlined.Archive,
                     label = if (isArchivedSelection) "Unarchive" else "Archive",
                     onClick = onArchiveOrUnarchive,
@@ -1186,7 +1203,7 @@ private fun BatchActionButton(
     Column(
         modifier = Modifier
             .clickable(onClick = onClick)
-            .padding(horizontal = 8.dp, vertical = 4.dp),
+            .padding(horizontal = 4.dp, vertical = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
@@ -1210,6 +1227,7 @@ private fun AllNotesFilterStrip(
     allFilter: ChatFeedFilter.All,
     onToggleUntaggedOnly: () -> Unit,
     onToggleHideTodos: () -> Unit,
+    onToggleReviewFilter: (ReviewFilter) -> Unit,
 ) {
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -1244,6 +1262,16 @@ private fun AllNotesFilterStrip(
                         )
                     },
                 )
+                listOf(
+                    ReviewFilter.NOT_REVIEWED to "Not reviewed",
+                    ReviewFilter.CHANGED to "Changed since review",
+                ).forEach { (reviewFilter, label) ->
+                    FilterChip(
+                        selected = allFilter.reviewFilter == reviewFilter,
+                        onClick = { onToggleReviewFilter(reviewFilter) },
+                        label = { Text(text = label, style = MaterialTheme.typography.labelSmall) },
+                    )
+                }
             }
             HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant)
         }
@@ -1760,6 +1788,16 @@ private fun EmptyChatState(
 ) {
     val (title, subtitle) = when (activeFilter) {
         is ChatFeedFilter.All -> when {
+            activeFilter.reviewFilter == ReviewFilter.NOT_REVIEWED -> {
+                "Nothing left to review" to
+                    "Every matching note is marked reviewed. Turn off \"Not reviewed\" above to view more notes."
+            }
+
+            activeFilter.reviewFilter == ReviewFilter.CHANGED -> {
+                "Nothing changed since review" to
+                    "Notes you edit after marking them reviewed will appear here."
+            }
+
             activeFilter.untaggedOnly && activeFilter.hideTodos -> {
                 "No untagged non-TODO notes" to
                     "Turn off \"Untagged only\" or \"Hide TODOs\" above to view more notes."

@@ -1102,6 +1102,9 @@ private fun DryRunDiffPreviewCard(
                 DiffCountPill("Deleted", diff.deletedItems.size)
                 DiffCountPill("Conflicts", diff.conflicts.size, highlight = diff.hasConflicts)
                 DiffCountPill("Tags", diff.tagChangesCount)
+                if (diff.reviewChangesCount > 0) {
+                    DiffCountPill("Review marks", diff.reviewChangesCount)
+                }
                 if (diff.missingMediaIds.isNotEmpty()) {
                     DiffCountPill("Missing Media", diff.missingMediaIds.size, highlight = true)
                 }

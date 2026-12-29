@@ -50,6 +50,7 @@ data class BackupWorkbook(
     val entries: List<SheetEntryRow>,
     val tags: List<SheetTagRow>,
     val meta: SyncMetaRecord,
+    val reviews: ReviewBackup = ReviewBackup(), // Only .zip backups carry these; Sheets, XLSX and CSV don't
 )
 
 enum class DiffChangeType {
@@ -82,10 +83,12 @@ data class SyncDiffPreview(
     val tagChangesCount: Int,
     val missingMediaIds: List<String>,
     val remoteWorkbook: BackupWorkbook,
+    val reviewChangesCount: Int = 0,   // Review marks in the backup that are newer than the phone's
 ) {
     val hasConflicts: Boolean get() = conflicts.isNotEmpty()
     val isEmpty: Boolean get() =
-        newItems.isEmpty() && editedItems.isEmpty() && deletedItems.isEmpty() && conflicts.isEmpty() && tagChangesCount == 0
+        newItems.isEmpty() && editedItems.isEmpty() && deletedItems.isEmpty() && conflicts.isEmpty() &&
+            tagChangesCount == 0 && reviewChangesCount == 0
 }
 
 sealed interface CloudSyncOutcome {

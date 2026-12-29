@@ -12,6 +12,7 @@ import io.github.k8242.threadlog.core.model.Attachment
 import io.github.k8242.threadlog.core.model.ChatFeedFilter
 import io.github.k8242.threadlog.core.model.Entry
 import io.github.k8242.threadlog.core.model.EntryWithDetails
+import io.github.k8242.threadlog.core.model.ReviewFilter
 import io.github.k8242.threadlog.core.model.Tag
 import io.github.k8242.threadlog.core.model.TagColorPreset
 import io.github.k8242.threadlog.core.model.TagRootCategory
@@ -335,6 +336,13 @@ class ChatViewModel @Inject constructor(
         setFeedFilter(current.copy(hideTodos = !current.hideTodos))
     }
 
+    /** Applies [reviewFilter], or shows all notes again if it is already on. */
+    fun toggleAllReviewFilter(reviewFilter: ReviewFilter) {
+        val current = activeFilterFlow.value as? ChatFeedFilter.All ?: ChatFeedFilter.All()
+        val next = if (current.reviewFilter == reviewFilter) ReviewFilter.ANY else reviewFilter
+        setFeedFilter(current.copy(reviewFilter = next))
+    }
+
     fun setTodoFilterMode(mode: TodoFilterMode) {
         val current = activeFilterFlow.value
         val next = if (current is ChatFeedFilter.Todos) {
@@ -576,6 +584,27 @@ class ChatViewModel @Inject constructor(
                 throw ce
             } catch (e: Exception) {
                 _uiState.update { it.copy(errorMessage = e.message ?: "Failed to update highlight") }
+            }
+        }
+    }
+
+    fun batchSetReviewed(reviewed: Boolean) {
+        setReviewed(_uiState.value.selectedEntryIds.toList(), reviewed)
+    }
+
+    fun toggleReviewed(details: EntryWithDetails) {
+        setReviewed(listOf(details.entry.id), reviewed = details.review?.isCurrent != true)
+    }
+
+    private fun setReviewed(entryIds: List<String>, reviewed: Boolean) {
+        if (entryIds.isEmpty()) return
+        viewModelScope.launch {
+            try {
+                entryRepository.setReviewed(entryIds = entryIds, reviewed = reviewed)
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (e: Exception) {
+                _uiState.update { it.copy(errorMessage = e.message ?: "Failed to update review mark") }
             }
         }
     }

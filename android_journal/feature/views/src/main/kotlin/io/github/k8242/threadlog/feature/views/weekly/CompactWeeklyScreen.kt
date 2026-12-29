@@ -65,10 +65,12 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.k8242.threadlog.core.model.CompactEntrySummary
 import io.github.k8242.threadlog.core.model.EntryWithDetails
 import io.github.k8242.threadlog.core.model.TaskPriority
+import io.github.k8242.threadlog.core.model.WeekReview
 import io.github.k8242.threadlog.feature.views.common.BookmarkDomainPill
 import io.github.k8242.threadlog.feature.views.common.CompactTaskIndicator
 import io.github.k8242.threadlog.feature.views.common.LeafTagChip
 import io.github.k8242.threadlog.feature.views.common.TaskStatusBadge
+import io.github.k8242.threadlog.feature.views.common.WeekReviewIcon
 import io.github.k8242.threadlog.feature.views.common.highlightBubbleColor
 import io.github.k8242.threadlog.feature.views.common.priorityTrimColor
 import io.github.k8242.threadlog.feature.views.common.sanitizeSingleLinePreview
@@ -174,6 +176,7 @@ fun CompactWeeklyScreen(
                             WeekHeaderBand(
                                 weekLabel = week.weekLabel,
                                 entryCount = week.entryCount,
+                                review = week.review,
                                 onOpenSummary = { onOpenSummary(week.days.first().dayKey) },
                             )
                         }
@@ -250,6 +253,7 @@ private fun WeeklyEmptyState(
 private fun WeekHeaderBand(
     weekLabel: String,
     entryCount: Int,
+    review: WeekReview?,
     onOpenSummary: () -> Unit,
 ) {
     Surface(
@@ -271,6 +275,9 @@ private fun WeekHeaderBand(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
+            if (review != null) {
+                WeekReviewIcon(review = review, modifier = Modifier.padding(end = 8.dp))
+            }
             Surface(
                 shape = RoundedCornerShape(999.dp),
                 color = MaterialTheme.colorScheme.secondaryContainer,

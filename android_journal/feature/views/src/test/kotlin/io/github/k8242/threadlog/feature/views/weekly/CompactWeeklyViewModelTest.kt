@@ -6,15 +6,18 @@ package io.github.k8242.threadlog.feature.views.weekly
 import app.cash.turbine.test
 import com.google.common.truth.Truth.assertThat
 import io.github.k8242.threadlog.core.model.UserSettings
+import io.github.k8242.threadlog.core.model.WeekReview
 import io.github.k8242.threadlog.core.model.WeekStart
 import io.github.k8242.threadlog.core.parser.DefaultDateWeekCalculator
 import io.github.k8242.threadlog.core.parser.DefaultLeafDisambiguator
 import io.github.k8242.threadlog.feature.views.FakeEntryRepository
 import io.github.k8242.threadlog.feature.views.FakeSettingsRepository
 import io.github.k8242.threadlog.feature.views.FakeTagRepository
+import io.github.k8242.threadlog.feature.views.FakeWeekReviewRepository
 import io.github.k8242.threadlog.feature.views.MainDispatcherRule
 import io.github.k8242.threadlog.feature.views.ViewsTestData
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.junit.Rule
@@ -33,13 +36,36 @@ class CompactWeeklyViewModelTest {
         entryRepo: FakeEntryRepository,
         tagRepo: FakeTagRepository = FakeTagRepository(),
         settingsRepo: FakeSettingsRepository = FakeSettingsRepository(),
+        weekReviewRepo: FakeWeekReviewRepository = FakeWeekReviewRepository(),
     ): CompactWeeklyViewModel = CompactWeeklyViewModel(
         entryRepository = entryRepo,
         tagRepository = tagRepo,
         settingsRepository = settingsRepo,
         dateWeekCalculator = dateWeekCalculator,
         leafDisambiguator = leafDisambiguator,
+        weekReviewRepository = weekReviewRepo,
     )
+
+    @Test
+    fun `shows review marks only on Monday-start weeks`() = runTest {
+        val entryRepo = FakeEntryRepository()
+        entryRepo.compactSummariesFlow.value = listOf(
+            ViewsTestData.compactSummary(id = "thu", localDate = "2026-11-19", hour = 8),
+            ViewsTestData.compactSummary(id = "before", localDate = "2026-11-12", hour = 8),
+        )
+        val settingsRepo = FakeSettingsRepository(UserSettings(weekStart = WeekStart.MONDAY))
+        val reviews = FakeWeekReviewRepository()
+        val review = WeekReview(markedAtMs = 1L)
+        reviews.reviews.value = mapOf("2026-11-16" to review)
+        val viewModel = createViewModel(entryRepo, settingsRepo = settingsRepo, weekReviewRepo = reviews)
+        backgroundScope.launch { viewModel.uiState.collect {} }
+        advanceUntilIdle()
+        assertThat(viewModel.uiState.value.weeks.map { it.review }).containsExactly(review, null).inOrder()
+
+        settingsRepo.setWeekStart(WeekStart.SUNDAY)
+        advanceUntilIdle()
+        assertThat(viewModel.uiState.value.weeks.map { it.review }).containsExactly(null, null)
+    }
 
     @Test
     fun `groups summaries dynamically under Monday vs Sunday weekStart and orders newest first`() = runTest {

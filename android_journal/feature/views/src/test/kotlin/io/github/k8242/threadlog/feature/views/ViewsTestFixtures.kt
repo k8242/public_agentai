@@ -16,11 +16,13 @@ import io.github.k8242.threadlog.core.model.TagState
 import io.github.k8242.threadlog.core.model.TaskPriority
 import io.github.k8242.threadlog.core.model.TaskStatus
 import io.github.k8242.threadlog.core.model.UserSettings
+import io.github.k8242.threadlog.core.model.WeekReview
 import io.github.k8242.threadlog.core.model.WeekStart
 import io.github.k8242.threadlog.core.model.contract.EntryRepository
 import io.github.k8242.threadlog.core.model.contract.PendingAttachment
 import io.github.k8242.threadlog.core.model.contract.SettingsRepository
 import io.github.k8242.threadlog.core.model.contract.TagRepository
+import io.github.k8242.threadlog.core.model.contract.WeekReviewRepository
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneId
@@ -333,4 +335,22 @@ internal object ViewsTestData {
         taskPriority = taskPriority,
         isHighlighted = isHighlighted,
     )
+}
+
+internal class FakeWeekReviewRepository : WeekReviewRepository {
+    val reviews = MutableStateFlow<Map<String, WeekReview>>(emptyMap())
+    val marked = mutableListOf<Pair<String, List<EntryWithDetails>>>()
+
+    override fun observeWeekReview(weekStart: String): Flow<WeekReview?> = reviews.map { it[weekStart] }
+
+    override fun observeWeekReviews(): Flow<Map<String, WeekReview>> = reviews
+
+    override suspend fun markWeekReviewed(weekStart: String, entries: List<EntryWithDetails>, nowMs: Long) {
+        marked += weekStart to entries
+        reviews.value += weekStart to WeekReview(markedAtMs = nowMs)
+    }
+
+    override suspend fun clearWeekReviewed(weekStart: String, nowMs: Long) {
+        reviews.value -= weekStart
+    }
 }

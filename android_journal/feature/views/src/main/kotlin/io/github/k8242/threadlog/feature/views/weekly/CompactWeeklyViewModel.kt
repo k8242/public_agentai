@@ -13,8 +13,12 @@ import io.github.k8242.threadlog.core.model.contract.EntryRepository
 import io.github.k8242.threadlog.core.model.contract.LeafDisambiguator
 import io.github.k8242.threadlog.core.model.contract.SettingsRepository
 import io.github.k8242.threadlog.core.model.contract.TagRepository
+import io.github.k8242.threadlog.core.model.contract.WeekReviewRepository
 import io.github.k8242.threadlog.feature.views.common.formatDayLabel
 import dagger.hilt.android.lifecycle.HiltViewModel
+import java.time.DayOfWeek
+import java.time.LocalDate
+import java.time.temporal.TemporalAdjusters
 import javax.inject.Inject
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -38,6 +42,7 @@ class CompactWeeklyViewModel @Inject constructor(
     private val settingsRepository: SettingsRepository,
     private val dateWeekCalculator: DateWeekCalculator,
     private val leafDisambiguator: LeafDisambiguator,
+    private val weekReviewRepository: WeekReviewRepository,
 ) : ViewModel() {
 
     private val expandedEntryIds = MutableStateFlow<Set<String>>(emptySet())
@@ -65,6 +70,13 @@ class CompactWeeklyViewModel @Inject constructor(
             weeks = weeks,
             tagDisplayLabels = tagDisplayLabels,
         )
+    }.combine(weekReviewRepository.observeWeekReviews()) { state, reviews ->
+        // Summaries always run Monday to Sunday, so their marks don't fit Sunday-start weeks.
+        if (state.weekStart != WeekStart.MONDAY || reviews.isEmpty()) {
+            state
+        } else {
+            state.copy(weeks = state.weeks.map { it.copy(review = reviews[mondayOf(it.days.first().dayKey)]) })
+        }
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000),
@@ -120,6 +132,9 @@ class CompactWeeklyViewModel @Inject constructor(
             }
         }
     }
+
+    private fun mondayOf(localDate: String): String =
+        LocalDate.parse(localDate).with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY)).toString()
 
     private fun buildWeekGroups(
         summaries: List<CompactEntrySummary>,

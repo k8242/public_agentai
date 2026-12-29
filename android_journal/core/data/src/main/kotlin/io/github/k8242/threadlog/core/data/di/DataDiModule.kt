@@ -16,6 +16,7 @@ import io.github.k8242.threadlog.core.data.local.dao.AttachmentDao
 import io.github.k8242.threadlog.core.data.local.dao.AutoTagRuleDao
 import io.github.k8242.threadlog.core.data.local.dao.BookmarkDao
 import io.github.k8242.threadlog.core.data.local.dao.EntryDao
+import io.github.k8242.threadlog.core.data.local.dao.ReviewDao
 import io.github.k8242.threadlog.core.data.local.dao.SyncStateDao
 import io.github.k8242.threadlog.core.data.local.dao.TagDao
 import io.github.k8242.threadlog.core.data.repository.DataStoreSettingsRepository
@@ -25,6 +26,7 @@ import io.github.k8242.threadlog.core.data.repository.DefaultBookmarkRepository
 import io.github.k8242.threadlog.core.data.repository.DefaultEntryRepository
 import io.github.k8242.threadlog.core.data.repository.DefaultSearchRepository
 import io.github.k8242.threadlog.core.data.repository.DefaultTagRepository
+import io.github.k8242.threadlog.core.data.repository.DefaultWeekReviewRepository
 import io.github.k8242.threadlog.core.model.contract.AutoTagRuleRepository
 import io.github.k8242.threadlog.core.model.contract.BackupDataGateway
 import io.github.k8242.threadlog.core.model.contract.BookmarkRepository
@@ -35,6 +37,7 @@ import io.github.k8242.threadlog.core.model.contract.MessageParser
 import io.github.k8242.threadlog.core.model.contract.SearchRepository
 import io.github.k8242.threadlog.core.model.contract.SettingsRepository
 import io.github.k8242.threadlog.core.model.contract.TagRepository
+import io.github.k8242.threadlog.core.model.contract.WeekReviewRepository
 import io.github.k8242.threadlog.core.parser.DefaultDateWeekCalculator
 import io.github.k8242.threadlog.core.parser.DefaultLeafDisambiguator
 import io.github.k8242.threadlog.core.parser.DefaultMessageParser
@@ -78,6 +81,10 @@ abstract class DataDiModule {
     @Singleton
     abstract fun bindBackupDataGateway(impl: DefaultBackupDataGateway): BackupDataGateway
 
+    @Binds
+    @Singleton
+    abstract fun bindWeekReviewRepository(impl: DefaultWeekReviewRepository): WeekReviewRepository
+
     companion object {
 
         @Provides
@@ -96,6 +103,7 @@ abstract class DataDiModule {
                     ThreadLogDatabase.MIGRATION_2_3,
                     ThreadLogDatabase.MIGRATION_3_4,
                     ThreadLogDatabase.MIGRATION_4_5,
+                    ThreadLogDatabase.MIGRATION_5_6,
                 )
                 .addCallback(ThreadLogDatabaseCallback())
                 .build()
@@ -117,6 +125,9 @@ abstract class DataDiModule {
 
         @Provides
         fun provideSyncStateDao(database: ThreadLogDatabase): SyncStateDao = database.syncStateDao()
+
+        @Provides
+        fun provideReviewDao(database: ThreadLogDatabase): ReviewDao = database.reviewDao()
 
         @Provides
         @Singleton

@@ -7,24 +7,32 @@ import io.github.k8242.threadlog.core.data.local.ThreadLogDatabase
 import io.github.k8242.threadlog.core.data.local.dao.AttachmentDao
 import io.github.k8242.threadlog.core.data.local.dao.BookmarkDao
 import io.github.k8242.threadlog.core.data.local.dao.EntryDao
+import io.github.k8242.threadlog.core.data.local.dao.ReviewDao
 import io.github.k8242.threadlog.core.data.local.dao.SyncStateDao
 import io.github.k8242.threadlog.core.data.local.dao.TagDao
 import io.github.k8242.threadlog.core.data.local.entity.AttachmentEntity
 import io.github.k8242.threadlog.core.data.local.entity.BookmarkEntity
 import io.github.k8242.threadlog.core.data.local.entity.EntryEntity
 import io.github.k8242.threadlog.core.data.local.entity.EntryTagEntity
+import io.github.k8242.threadlog.core.data.local.entity.NoteReviewEntity
 import io.github.k8242.threadlog.core.data.local.entity.SyncEntryHashEntity
+import io.github.k8242.threadlog.core.data.local.entity.WeekReviewEntity
 import io.github.k8242.threadlog.core.data.local.fts.FtsIndexManager
 import io.github.k8242.threadlog.core.data.local.inReadTransaction
 import io.github.k8242.threadlog.core.data.local.inWriteTransaction
+import io.github.k8242.threadlog.core.data.mapper.NoteFingerprintsJsonCodec
+import io.github.k8242.threadlog.core.data.mapper.ReviewFingerprints
 import io.github.k8242.threadlog.core.data.mapper.TagPathNormalizer
 import io.github.k8242.threadlog.core.data.mapper.toDomain
 import io.github.k8242.threadlog.core.model.ConflictResolution
 import io.github.k8242.threadlog.core.model.EntryWithDetails
+import io.github.k8242.threadlog.core.model.NoteReviewRecord
+import io.github.k8242.threadlog.core.model.ReviewBackup
 import io.github.k8242.threadlog.core.model.SheetEntryRow
 import io.github.k8242.threadlog.core.model.SyncDiffPreview
 import io.github.k8242.threadlog.core.model.Tag
 import io.github.k8242.threadlog.core.model.TagState
+import io.github.k8242.threadlog.core.model.WeekReviewRecord
 import io.github.k8242.threadlog.core.model.contract.BackupDataGateway
 import io.github.k8242.threadlog.core.model.contract.DateWeekCalculator
 import io.github.k8242.threadlog.core.model.contract.MessageParser
@@ -51,6 +59,7 @@ class DefaultBackupDataGateway @Inject constructor(
     private val bookmarkDao: BookmarkDao,
     private val attachmentDao: AttachmentDao,
     private val syncStateDao: SyncStateDao,
+    private val reviewDao: ReviewDao,
     private val ftsIndexManager: FtsIndexManager,
     private val hydrator: EntryHydrator,
     private val messageParser: MessageParser,
@@ -65,6 +74,27 @@ class DefaultBackupDataGateway @Inject constructor(
             val allTags = tagDao.getAll().map { it.toDomain() }
             hydratedEntries to allTags
         }
+
+    override suspend fun exportReviews(): ReviewBackup = database.inReadTransaction {
+        ReviewBackup(
+            notes = reviewDao.getAllNoteReviews().map {
+                NoteReviewRecord(
+                    entryId = it.entryId,
+                    isReviewed = it.isReviewed,
+                    markedAtMs = it.markedAtMs,
+                    fingerprint = it.reviewedFingerprint,
+                )
+            },
+            weeks = reviewDao.getAllWeekReviews().map {
+                WeekReviewRecord(
+                    weekStart = it.weekStart,
+                    isReviewed = it.isReviewed,
+                    markedAtMs = it.markedAtMs,
+                    noteFingerprints = NoteFingerprintsJsonCodec.decode(it.noteFingerprintsJson),
+                )
+            },
+        )
+    }
 
     override suspend fun getLastSyncedContentHashes(): Map<String, String> =
         syncStateDao.getAll().associate { it.entryId to it.lastSyncedContentHash }
@@ -219,7 +249,40 @@ class DefaultBackupDataGateway @Inject constructor(
                 syncStateDao.upsertAll(syncedHashes)
             }
 
+            restoreReviews(diff.remoteWorkbook.reviews)
+
             ftsIndexManager.reindexEntries(affectedEntryIds)
+        }
+    }
+
+    /** Takes each mark from the backup unless this phone's own is as new or newer. */
+    private suspend fun restoreReviews(reviews: ReviewBackup) {
+        for (record in reviews.notes) {
+            val entity = entryDao.getById(record.entryId) ?: continue
+            val existing = reviewDao.getNoteReviews(listOf(record.entryId)).firstOrNull()
+            if (existing != null && existing.markedAtMs >= record.markedAtMs) continue
+            reviewDao.putNoteReview(
+                NoteReviewEntity(
+                    entryId = record.entryId,
+                    isReviewed = record.isReviewed,
+                    markedAtMs = record.markedAtMs,
+                    reviewedFingerprint = record.fingerprint,
+                    currentFingerprint = ReviewFingerprints.note(hydrator.hydrateEntry(entity)),
+                ),
+            )
+        }
+        for (record in reviews.weeks) {
+            if (runCatching { LocalDate.parse(record.weekStart) }.isFailure) continue
+            val existing = reviewDao.getWeekReview(record.weekStart)
+            if (existing != null && existing.markedAtMs >= record.markedAtMs) continue
+            reviewDao.putWeekReview(
+                WeekReviewEntity(
+                    weekStart = record.weekStart,
+                    isReviewed = record.isReviewed,
+                    markedAtMs = record.markedAtMs,
+                    noteFingerprintsJson = NoteFingerprintsJsonCodec.encode(record.noteFingerprints),
+                ),
+            )
         }
     }
 

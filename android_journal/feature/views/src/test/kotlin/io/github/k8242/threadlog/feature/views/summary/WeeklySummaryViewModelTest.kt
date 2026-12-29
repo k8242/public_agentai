@@ -13,6 +13,7 @@ import io.github.k8242.threadlog.core.model.contract.TagRepository
 import io.github.k8242.threadlog.core.parser.DefaultMessageParser
 import io.github.k8242.threadlog.feature.views.FakeEntryRepository
 import io.github.k8242.threadlog.feature.views.FakeTagRepository
+import io.github.k8242.threadlog.feature.views.FakeWeekReviewRepository
 import io.github.k8242.threadlog.feature.views.MainDispatcherRule
 import io.github.k8242.threadlog.feature.views.ViewsTestData
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -31,6 +32,7 @@ class WeeklySummaryViewModelTest {
 
     private val entries = FakeEntryRepository()
     private val savedNotes = mutableListOf<Pair<String, List<String>>>()
+    private val weekReviews = FakeWeekReviewRepository()
     private var saveError: Exception? = null
 
     private val entryRepository = object : EntryRepository by entries {
@@ -55,7 +57,7 @@ class WeeklySummaryViewModelTest {
     }
 
     private fun TestScope.openViewModel(localDate: String): WeeklySummaryViewModel {
-        val viewModel = WeeklySummaryViewModel(entryRepository, tagRepository)
+        val viewModel = WeeklySummaryViewModel(entryRepository, tagRepository, weekReviews)
         backgroundScope.launch { viewModel.uiState.collect {} }
         viewModel.open(localDate)
         advanceUntilIdle()
@@ -133,5 +135,39 @@ class WeeklySummaryViewModelTest {
 
         assertThat(viewModel.uiState.value.message).isEqualTo("Blocked: notes cannot contain PINs.")
         assertThat(viewModel.uiState.value.isSaving).isFalse()
+    }
+
+    @Test
+    fun `marks the notes the summary was built from, and only shows a mark on its own week`() = runTest {
+        entries.setEntries(
+            listOf(
+                ViewsTestData.entryDetails("a", "2026-11-24", bodyPlain = "copied"),
+                ViewsTestData.entryDetails(
+                    id = "digest",
+                    localDate = "2026-11-25",
+                    tags = listOf(ViewsTestData.tag("t", WeeklySummaryBuilder.SUMMARY_TAG_PATH)),
+                ),
+            ),
+        )
+        val viewModel = openViewModel("2026-11-24")
+        val copied = viewModel.uiState.value.summary!!
+        entries.setEntries(listOf(ViewsTestData.entryDetails("a", "2026-11-24", bodyPlain = "synced later")))
+        advanceUntilIdle()
+
+        viewModel.setReviewed(copied, true)
+        advanceUntilIdle()
+        val (weekStart, notes) = weekReviews.marked.single()
+        assertThat(weekStart).isEqualTo("2026-11-23")
+        assertThat(notes.map { it.entry.bodyPlain }).containsExactly("copied")
+        assertThat(viewModel.uiState.value.review).isNotNull()
+
+        viewModel.showNextWeek()
+        advanceUntilIdle()
+        assertThat(viewModel.uiState.value.review).isNull()
+
+        viewModel.setReviewed(copied, false)
+        viewModel.showPreviousWeek()
+        advanceUntilIdle()
+        assertThat(viewModel.uiState.value.review).isNull()
     }
 }

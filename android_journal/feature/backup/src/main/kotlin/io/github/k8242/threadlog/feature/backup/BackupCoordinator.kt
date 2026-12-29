@@ -105,7 +105,7 @@ class BackupCoordinator @Inject constructor(
             entries = entries,
             tags = tags,
             deviceId = settings.deviceId,
-        )
+        ).copy(reviews = backupDataGateway.exportReviews())
         withContext(Dispatchers.IO) {
             zipJsonMediaCodec.write(
                 workbook = workbook,
@@ -557,7 +557,18 @@ class BackupCoordinator @Inject constructor(
             lastSyncedHashes = lastSyncedHashes,
             remoteWorkbook = remoteWorkbook,
             localMediaExistsBySha256 = existingMediaSha256s,
-        )
+        ).copy(reviewChangesCount = countReviewChanges(remoteWorkbook))
+    }
+
+    /** Counts the marks a restore would take, so a backup that only adds marks can still be applied. */
+    private suspend fun countReviewChanges(remoteWorkbook: BackupWorkbook): Int {
+        val remote = remoteWorkbook.reviews
+        if (remote.notes.isEmpty() && remote.weeks.isEmpty()) return 0
+        val local = backupDataGateway.exportReviews()
+        val localNoteTimes = local.notes.associate { it.entryId to it.markedAtMs }
+        val localWeekTimes = local.weeks.associate { it.weekStart to it.markedAtMs }
+        return remote.notes.count { it.markedAtMs > (localNoteTimes[it.entryId] ?: Long.MIN_VALUE) } +
+            remote.weeks.count { it.markedAtMs > (localWeekTimes[it.weekStart] ?: Long.MIN_VALUE) }
     }
 
     private fun normalizeSupportedMimeType(mimeType: String?): String =

@@ -96,6 +96,10 @@
 - **Hidable Left Drawer (`ThreadLogDrawer`)**: Replaces clunky bottom bars. Contains search, topic/tag tree summaries with unread count badges, auto-tag review access, and a quick theme switcher (7 color schemes).
 - **Compact Weekly View (`CompactWeeklyScreen`)**: Renders a 1-line 140-character summary per note with ellipses and 1-tap inline expansion. Shows TODO indicators, priority trims, and highlight fills.
 - **Weekly Summary (`WeeklySummaryScreen`)**: Opened with **Summary** next to a week in the Weekly view. Collects that Monday-to-Sunday week's topics, chats, reading, wins, TIL, open TODOs, spending and daily log from tags, TODO status, links, `$` amounts and reactions. Topics of thought lists only highlighted notes, since the daily log already has every note. Offers the web Weekly Digest's three built-in layouts (Journal, Compact, TiddlyWiki) with copy, share, and save as a `#digest/weekly` note. Custom templates and tag rules are web-only.
+- **Reviewed Marks**: One toggle for "reviewed or copied elsewhere", shown as an eye icon because a tick already means a completed TODO.
+  - **Notes**: Mark from the bubble menu or multi-select. Editing the text or images, or completing or reopening the TODO, turns the mark off with the reason and the time it was last marked. Priority, tags, highlight, reactions and archiving don't. Undoing the edit turns it back on. **Not reviewed** and **Changed since review** filter All Notes.
+  - **Weeks**: Toggle on the Weekly Summary, also offered after Copy and Share. Marking a week marks the notes in it as they were in that text. A note added, deleted, moved or changed in any way the summary prints turns the week off and lists it; new images and archiving don't. Clearing a week leaves its notes' marks. The Weekly view shows the eye on Monday-start weeks.
+  - **Storage**: `note_reviews` and `week_reviews` hold content fingerprints (`ReviewFingerprints`), not `updated_at_ms`. Marks are in `.zip` backups only, not in Google Sheets, XLSX, CSV or the web app.
 - **Monthly Calendar View (`CalendarScreen`)**: Displays a monthly grid with density dots for note activity, distinct orange dots for open tasks, and an interactive day inspector.
 - **Two-Tier Hybrid Search (`SearchScreen`)**:
   - **Tier A (<= 5 weeks)**: Powers an in-feed stepper jumping directly to the message bubble in the main chat.
@@ -212,7 +216,7 @@ The project enforces strict separation with **zero feature-to-feature dependenci
 ### 4.2 Database & Storage Engine (Room + Bundled SQLite FTS5)
 - Uses **Room 2.8.5** with **`BundledSQLiteDriver`**, ensuring identical C-level SQLite behavior across all Android OEM versions (bypassing vendor SQLite quirks).
 - **FTS5 Integration**: An external content FTS5 virtual table indexes `body_plain` and associated tag paths for sub-millisecond prefix and full-text queries.
-- **Database Migrations**: Incremental, non-destructive migrations (`MIGRATION_1_2` through `MIGRATION_4_5`) handle schema evolutions (reactions JSON, task priorities, highlight flags, archive timestamps, link preview metadata).
+- **Database Migrations**: Incremental, non-destructive migrations (`MIGRATION_1_2` through `MIGRATION_5_6`) handle schema evolutions (reactions JSON, task priorities, highlight flags, archive timestamps, link preview metadata, review marks).
 
 ### 4.3 Paging 3 Fixed Placeholder Architecture
 In reverse-anchored feeds (`reverseLayout = true`), toggling a task in historical notes often causes index collapse in naive Paging 3 setups. ThreadLog configures:

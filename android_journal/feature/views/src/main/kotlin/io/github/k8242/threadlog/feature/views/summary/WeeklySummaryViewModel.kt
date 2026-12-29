@@ -7,8 +7,10 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import io.github.k8242.threadlog.core.model.EntryWithDetails
+import io.github.k8242.threadlog.core.model.WeekReview
 import io.github.k8242.threadlog.core.model.contract.EntryRepository
 import io.github.k8242.threadlog.core.model.contract.TagRepository
+import io.github.k8242.threadlog.core.model.contract.WeekReviewRepository
 import java.time.LocalDate
 import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
@@ -27,6 +29,8 @@ import kotlinx.coroutines.launch
 
 data class WeeklySummaryUiState(
     val summary: WeeklySummary? = null,
+    /** The week's review mark, or null when it isn't marked. */
+    val review: WeekReview? = null,
     val isSaving: Boolean = false,
     /** One-off result of saving, cleared with [WeeklySummaryViewModel.onMessageShown]. */
     val message: String? = null,
@@ -38,6 +42,7 @@ data class WeeklySummaryUiState(
 class WeeklySummaryViewModel @Inject constructor(
     private val entryRepository: EntryRepository,
     private val tagRepository: TagRepository,
+    private val weekReviewRepository: WeekReviewRepository,
 ) : ViewModel() {
 
     private data class SaveState(val isSaving: Boolean = false, val message: String? = null)
@@ -56,8 +61,19 @@ class WeeklySummaryViewModel @Inject constructor(
         WeeklySummaryBuilder.build(entries, calendar, selected)
     }
 
-    val uiState: StateFlow<WeeklySummaryUiState> = combine(summary, saveState) { summary, save ->
-        WeeklySummaryUiState(summary = summary, isSaving = save.isSaving, message = save.message)
+    private val review: Flow<Pair<LocalDate, WeekReview?>> = week.filterNotNull().flatMapLatest { calendar ->
+        weekReviewRepository.observeWeekReview(calendar.monday.toString()).map { calendar.monday to it }
+    }
+
+    val uiState: StateFlow<WeeklySummaryUiState> = combine(summary, review, saveState) { summary, review, save ->
+        val (monday, weekReview) = review
+        WeeklySummaryUiState(
+            summary = summary,
+            // While moving between weeks, never show one week's mark on another.
+            review = weekReview.takeIf { monday == summary.calendar.monday },
+            isSaving = save.isSaving,
+            message = save.message,
+        )
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000),
@@ -98,6 +114,24 @@ class WeeklySummaryViewModel @Inject constructor(
                 e.message ?: "Couldn't save the summary"
             }
             saveState.value = SaveState(message = message)
+        }
+    }
+
+    /** Marks the week of [summary] and its notes reviewed as they were in it, or clears the week's mark. */
+    fun setReviewed(summary: WeeklySummary, reviewed: Boolean) {
+        val weekStart = summary.calendar.monday.toString()
+        viewModelScope.launch {
+            try {
+                if (reviewed) {
+                    weekReviewRepository.markWeekReviewed(weekStart, summary.entries)
+                } else {
+                    weekReviewRepository.clearWeekReviewed(weekStart)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                saveState.update { it.copy(message = e.message ?: "Couldn't update the review mark") }
+            }
         }
     }
 

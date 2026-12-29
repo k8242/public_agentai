@@ -61,6 +61,7 @@ import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.RadioButtonUnchecked
 import androidx.compose.material.icons.outlined.TaskAlt
 import androidx.compose.material.icons.outlined.Unarchive
+import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -115,6 +116,7 @@ import io.github.k8242.threadlog.core.model.Tag
 import io.github.k8242.threadlog.core.model.TagColorPreset
 import io.github.k8242.threadlog.core.model.TagRootCategory
 import io.github.k8242.threadlog.core.model.TaskPriority
+import io.github.k8242.threadlog.core.model.label
 import io.github.k8242.threadlog.core.model.parser.DateDividerMeta
 import io.github.k8242.threadlog.core.model.parser.ParsedMessage
 import java.io.File
@@ -357,6 +359,7 @@ fun MessageBubbleItem(
     onToggleSelection: () -> Unit = {},
     onSetTaskPriority: (TaskPriority) -> Unit = {},
     onToggleHighlight: () -> Unit = {},
+    onToggleReviewed: () -> Unit = {},
     onToggleArchive: () -> Unit = {},
     onOpenDetails: () -> Unit = {},
     onReplyPreviewClick: (String) -> Unit = {},
@@ -606,6 +609,18 @@ fun MessageBubbleItem(
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         )
                                     }
+                                    entryWithDetails.review?.let { review ->
+                                        Icon(
+                                            imageVector = Icons.Outlined.Visibility,
+                                            contentDescription = review.label(),
+                                            tint = if (review.isCurrent) {
+                                                MaterialTheme.colorScheme.primary
+                                            } else {
+                                                reviewChangedColor(isDark)
+                                            },
+                                            modifier = Modifier.size(14.dp),
+                                        )
+                                    }
                                     if (isTask) {
                                         Surface(
                                             color = if (isTaskDone) {
@@ -708,6 +723,14 @@ fun MessageBubbleItem(
                             } else {
                                 FormattedMessageBody(parsedMessage = parsedMessage)
                             }
+                        }
+
+                        entryWithDetails.review?.takeIf { !it.isCurrent }?.let { review ->
+                            Text(
+                                text = review.label(),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = reviewChangedColor(isDark),
+                            )
                         }
 
                         // Attachments grid
@@ -1096,6 +1119,24 @@ fun MessageBubbleItem(
                             onClick = {
                                 menuExpanded = false
                                 onToggleHighlight()
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    if (entryWithDetails.review?.isCurrent == true) {
+                                        "Remove reviewed mark"
+                                    } else {
+                                        "Mark reviewed"
+                                    },
+                                )
+                            },
+                            leadingIcon = {
+                                Icon(Icons.Outlined.Visibility, contentDescription = null)
+                            },
+                            onClick = {
+                                menuExpanded = false
+                                onToggleReviewed()
                             },
                         )
                         DropdownMenuItem(
@@ -1788,3 +1829,6 @@ fun FullscreenImageDialog(
         }
     }
 }
+
+/** Amber, for a note that changed after it was marked reviewed. */
+private fun reviewChangedColor(isDark: Boolean): Color = if (isDark) Color(0xFFFFB95C) else Color(0xFF9A5B00)

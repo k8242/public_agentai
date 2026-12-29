@@ -6,12 +6,14 @@ package io.github.k8242.threadlog.core.data.repository
 import io.github.k8242.threadlog.core.data.local.dao.AttachmentDao
 import io.github.k8242.threadlog.core.data.local.dao.BookmarkDao
 import io.github.k8242.threadlog.core.data.local.dao.EntryDao
+import io.github.k8242.threadlog.core.data.local.dao.ReviewDao
 import io.github.k8242.threadlog.core.data.local.dao.TagDao
 import io.github.k8242.threadlog.core.data.local.entity.EntryEntity
 import io.github.k8242.threadlog.core.data.local.entity.TagEntity
 import io.github.k8242.threadlog.core.data.mapper.AliasesJsonCodec
 import io.github.k8242.threadlog.core.data.mapper.EntryContentHasher
 import io.github.k8242.threadlog.core.data.mapper.ReactionsJsonCodec
+import io.github.k8242.threadlog.core.data.mapper.ReviewFingerprints
 import io.github.k8242.threadlog.core.data.mapper.TagPathNormalizer
 import io.github.k8242.threadlog.core.data.mapper.toDomain
 import io.github.k8242.threadlog.core.model.EntryWithDetails
@@ -32,6 +34,7 @@ class EntryHydrator @Inject constructor(
     private val tagDao: TagDao,
     private val bookmarkDao: BookmarkDao,
     private val attachmentDao: AttachmentDao,
+    private val reviewDao: ReviewDao,
 ) {
 
     suspend fun hydrateEntry(entity: EntryEntity): EntryWithDetails =
@@ -65,6 +68,11 @@ class EntryHydrator @Inject constructor(
             .chunked(SQLITE_BIND_CHUNK_SIZE)
             .flatMap { attachmentDao.getForEntries(it) }
             .groupBy { it.entryId }
+
+        val reviewsByEntryId = entryIds
+            .chunked(SQLITE_BIND_CHUNK_SIZE)
+            .flatMap { reviewDao.getNoteReviews(it) }
+            .associateBy { it.entryId }
 
         val replyToIds = entities.mapNotNull { it.replyToId }.distinct()
         val replyParentsById = replyToIds
@@ -133,6 +141,7 @@ class EntryHydrator @Inject constructor(
                 attachments = hydratedAttachments,
                 replyPreview = replyPreview,
                 dailyOrdinal = dailyOrdinalByEntryId[entity.id] ?: 0,
+                review = reviewsByEntryId[entity.id]?.toDomain(),
             )
         }
     }
@@ -140,7 +149,7 @@ class EntryHydrator @Inject constructor(
     /**
      * Recomputes the canonical SHA-256 `contentHash` of [entryId] from its persisted state
      * (body, reply target, tombstone flag, tags, bookmarks, attachments, task status, reactions)
-     * and updates `entries`.
+     * and updates `entries`. Also tells the note's review mark, if any, what the note looks like now.
      */
     suspend fun recomputeAndPersistContentHash(entryId: String): EntryEntity? {
         val entry = entryDao.getById(entryId) ?: return null
@@ -176,6 +185,15 @@ class EntryHydrator @Inject constructor(
             io.github.k8242.threadlog.core.model.TaskPriority.valueOf(entry.taskPriority)
         }.getOrDefault(io.github.k8242.threadlog.core.model.TaskPriority.NONE)
         val reactions = ReactionsJsonCodec.decode(entry.reactionsJson)
+
+        reviewDao.updateCurrentFingerprint(
+            entryId = entryId,
+            fingerprint = ReviewFingerprints.note(
+                bodyRaw = entry.bodyRaw,
+                attachmentSha256s = attachmentSha256s,
+                isTaskDone = parsedTaskStatus == io.github.k8242.threadlog.core.model.TaskStatus.DONE,
+            ),
+        )
 
         val updatedHash = EntryContentHasher.compute(
             bodyRaw = entry.bodyRaw,

@@ -25,6 +25,7 @@ import io.github.k8242.threadlog.core.model.ThemeMode
 import io.github.k8242.threadlog.core.model.TimelineDateBucket
 import io.github.k8242.threadlog.core.model.TodoCounts
 import io.github.k8242.threadlog.core.model.UserSettings
+import io.github.k8242.threadlog.core.model.WeekReview
 import io.github.k8242.threadlog.core.model.WeekStart
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
@@ -97,6 +98,12 @@ interface EntryRepository {
         entryId: String,
         highlighted: Boolean,
     ) {}
+    /** Marks notes reviewed as they are now, or clears their marks. */
+    suspend fun setReviewed(
+        entryIds: List<String>,
+        reviewed: Boolean,
+        nowMs: Long = System.currentTimeMillis(),
+    ) {}
     suspend fun setArchived(
         entryId: String,
         archived: Boolean,
@@ -149,6 +156,25 @@ interface EntryRepository {
     ): List<EntryWithDetails> = emptyList()
     fun observeDataVersion(): Flow<Long> = flowOf(0L)
     suspend fun getAttachmentById(attachmentId: String): Attachment? = null
+}
+
+/** Review marks on Monday-to-Sunday weeks, keyed by the Monday as `YYYY-MM-DD`. */
+interface WeekReviewRepository {
+    fun observeWeekReview(weekStart: String): Flow<WeekReview?>
+    fun observeWeekReviews(): Flow<Map<String, WeekReview>>
+
+    /**
+     * Marks the week and each of its [entries] reviewed. The marks describe [entries] as given, so
+     * a note that changed after the summary was copied shows as changed straight away.
+     */
+    suspend fun markWeekReviewed(
+        weekStart: String,
+        entries: List<EntryWithDetails>,
+        nowMs: Long = System.currentTimeMillis(),
+    )
+
+    /** Clears the week's own mark. Its notes keep theirs. */
+    suspend fun clearWeekReviewed(weekStart: String, nowMs: Long = System.currentTimeMillis())
 }
 
 interface TagRepository {

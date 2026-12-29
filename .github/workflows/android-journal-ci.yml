@@ -50,6 +50,9 @@ jobs:
       - name: Run JVM & Android Debug unit tests
         run: ./gradlew :core:model:test :core:parser:test testDebugUnitTest --stacktrace
 
+      - name: Check the exported database schema is committed
+        run: git add -N core/data/schemas && git diff --exit-code -- core/data/schemas
+
       - name: Run Android Lint
         run: ./gradlew :app:lintDebug --stacktrace
 

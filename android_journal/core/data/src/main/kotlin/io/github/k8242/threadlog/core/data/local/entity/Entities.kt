@@ -225,3 +225,36 @@ data class SyncEntryHashEntity(
     @ColumnInfo(name = "synced_at_ms")
     val syncedAtMs: Long,
 )
+
+/**
+ * A note's review mark. [currentFingerprint] follows the note on every write, so a mark is out of
+ * date exactly when it differs from [reviewedFingerprint], which SQL can test for the chat filters.
+ */
+@Entity(tableName = "note_reviews")
+data class NoteReviewEntity(
+    @PrimaryKey
+    @ColumnInfo(name = "entry_id")
+    val entryId: String,
+    @ColumnInfo(name = "is_reviewed")
+    val isReviewed: Boolean,
+    @ColumnInfo(name = "marked_at_ms")
+    val markedAtMs: Long,
+    @ColumnInfo(name = "reviewed_fingerprint")
+    val reviewedFingerprint: String,
+    @ColumnInfo(name = "current_fingerprint")
+    val currentFingerprint: String,
+)
+
+/** A week's review mark, with a JSON map of entry id to fingerprint for the notes it covered. */
+@Entity(tableName = "week_reviews")
+data class WeekReviewEntity(
+    @PrimaryKey
+    @ColumnInfo(name = "week_start")
+    val weekStart: String,
+    @ColumnInfo(name = "is_reviewed")
+    val isReviewed: Boolean,
+    @ColumnInfo(name = "marked_at_ms")
+    val markedAtMs: Long,
+    @ColumnInfo(name = "note_fingerprints_json")
+    val noteFingerprintsJson: String,
+)
