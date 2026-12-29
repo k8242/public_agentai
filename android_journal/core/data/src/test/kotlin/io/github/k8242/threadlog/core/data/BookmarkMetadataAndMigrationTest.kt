@@ -212,7 +212,7 @@ class BookmarkMetadataAndMigrationTest {
                 conn.close()
             }
 
-            // Open with Room v5 + MIGRATION_4_5 to exercise Room's full schema validation.
+            // Open with the current Room version and every migration to exercise Room's full schema validation.
             val fileContext: Context = object : ContextWrapper(null) {
                 override fun getApplicationContext(): Context = this
                 override fun getDatabasePath(name: String): File = dbFile
@@ -229,6 +229,7 @@ class BookmarkMetadataAndMigrationTest {
                     ThreadLogDatabase.MIGRATION_2_3,
                     ThreadLogDatabase.MIGRATION_3_4,
                     ThreadLogDatabase.MIGRATION_4_5,
+                    ThreadLogDatabase.MIGRATION_5_6,
                 )
                 .addCallback(ThreadLogDatabaseCallback())
                 .build()
@@ -252,6 +253,10 @@ class BookmarkMetadataAndMigrationTest {
                 // Migrated bookmark has metadata_fetched_at_ms = NULL so it is eligible for enrichment.
                 val needingMetadata = migratedDb.bookmarkDao().getNeedingMetadataForEntry("entry-v4")
                 assertThat(needingMetadata.map { it.id }).containsExactly("bm-v4")
+
+                // v6 adds empty review tables, so nothing starts out marked.
+                assertThat(migratedDb.reviewDao().getAllNoteReviews()).isEmpty()
+                assertThat(migratedDb.reviewDao().getAllWeekReviews()).isEmpty()
             } finally {
                 migratedDb.close()
             }

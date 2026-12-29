@@ -10,6 +10,8 @@ import io.github.k8242.threadlog.core.model.CloudSyncOutcome
 import io.github.k8242.threadlog.core.model.ConflictResolution
 import io.github.k8242.threadlog.core.model.Entry
 import io.github.k8242.threadlog.core.model.EntryWithDetails
+import io.github.k8242.threadlog.core.model.NoteReviewRecord
+import io.github.k8242.threadlog.core.model.ReviewBackup
 import io.github.k8242.threadlog.core.model.SheetEntryRow
 import io.github.k8242.threadlog.core.model.SyncDiffPreview
 import io.github.k8242.threadlog.core.model.Tag
@@ -28,6 +30,8 @@ import io.github.k8242.threadlog.feature.backup.codec.XlsxBackupCodec
 import io.github.k8242.threadlog.feature.backup.codec.ZipJsonMediaCodec
 import io.github.k8242.threadlog.feature.backup.sync.SyncDiffEngine
 import io.github.k8242.threadlog.feature.backup.sync.WorkbookMapper
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
 import java.io.File
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -130,6 +134,25 @@ class BackupCoordinatorSyncTest {
         assertThat(fakeSettings.getSettings().lastBackupSuccessAtMs).isEqualTo(1_700_000_500_000L)
         assertThat(fakeSettings.getSettings().lastBackupError).isNull()
         assertThat(fakeSettings.getSettings().lastRemoteChecksum).isEqualTo(synced.meta.checksum)
+    }
+
+    @Test
+    fun zipBackup_withOnlyNewReviewMarks_canStillBeRestored() = runTest {
+        fakeGateway.entries = mutableListOf(sampleEntry("e-1", "Phone note"))
+        fakeGateway.reviews = ReviewBackup(
+            notes = listOf(NoteReviewRecord("e-1", isReviewed = true, markedAtMs = 5L, fingerprint = "open:ab")),
+        )
+        val zip = ByteArrayOutputStream()
+        coordinator.exportZip(zip).getOrThrow()
+
+        suspend fun preview() =
+            coordinator.previewZipImport(ByteArrayInputStream(zip.toByteArray())).getOrThrow().diffPreview
+        assertThat(preview().isEmpty).isTrue()
+
+        // As after reinstalling and syncing: the same notes, but no marks.
+        fakeGateway.reviews = ReviewBackup()
+        assertThat(preview().reviewChangesCount).isEqualTo(1)
+        assertThat(preview().isEmpty).isFalse()
     }
 
     @Test
@@ -367,6 +390,9 @@ class BackupCoordinatorSyncTest {
         var tags: MutableList<Tag> = mutableListOf()
         var lastSyncedHashes: MutableMap<String, String> = mutableMapOf()
         var applyMergeCalls: Int = 0
+        var reviews: ReviewBackup = ReviewBackup()
+
+        override suspend fun exportReviews(): ReviewBackup = reviews
 
         override suspend fun exportSnapshot(): Pair<List<EntryWithDetails>, List<Tag>> =
             entries.toList() to tags.toList()

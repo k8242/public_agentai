@@ -10,6 +10,7 @@ import io.github.k8242.threadlog.core.model.Bookmark
 import io.github.k8242.threadlog.core.model.ConflictResolution
 import io.github.k8242.threadlog.core.model.Entry
 import io.github.k8242.threadlog.core.model.EntryWithDetails
+import io.github.k8242.threadlog.core.model.ReviewBackup
 import io.github.k8242.threadlog.core.model.SyncDiffPreview
 import io.github.k8242.threadlog.core.model.Tag
 import kotlinx.coroutines.flow.Flow
@@ -50,6 +51,7 @@ interface BackupDataGateway {
         resolutions: Map<String, ConflictResolution>,
         downloadedMedia: Map<String, PendingAttachment>,
     )
+    suspend fun exportReviews(): ReviewBackup = ReviewBackup()
 }
 
 sealed interface GoogleAuthState {

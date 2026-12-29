@@ -16,6 +16,7 @@ import io.github.k8242.threadlog.core.data.repository.DefaultBookmarkRepository
 import io.github.k8242.threadlog.core.data.repository.DefaultEntryRepository
 import io.github.k8242.threadlog.core.data.repository.DefaultSearchRepository
 import io.github.k8242.threadlog.core.data.repository.DefaultTagRepository
+import io.github.k8242.threadlog.core.data.repository.DefaultWeekReviewRepository
 import io.github.k8242.threadlog.core.data.repository.EntryHydrator
 import io.github.k8242.threadlog.core.parser.DefaultDateWeekCalculator
 import io.github.k8242.threadlog.core.parser.DefaultMessageParser
@@ -31,6 +32,7 @@ internal class TestDataGraph(
     val searchRepository: DefaultSearchRepository,
     val autoTagRuleRepository: DefaultAutoTagRuleRepository,
     val backupDataGateway: DefaultBackupDataGateway,
+    val weekReviewRepository: DefaultWeekReviewRepository,
 ) {
     fun close() {
         database.close()
@@ -54,6 +56,7 @@ internal object TestDatabaseFactory {
                 ThreadLogDatabase.MIGRATION_2_3,
                 ThreadLogDatabase.MIGRATION_3_4,
                 ThreadLogDatabase.MIGRATION_4_5,
+                ThreadLogDatabase.MIGRATION_5_6,
             )
             .addCallback(ThreadLogDatabaseCallback())
             .build()
@@ -71,6 +74,7 @@ internal object TestDatabaseFactory {
             tagDao = db.tagDao(),
             bookmarkDao = db.bookmarkDao(),
             attachmentDao = db.attachmentDao(),
+            reviewDao = db.reviewDao(),
         )
         val entryRepository = DefaultEntryRepository(
             database = db,
@@ -78,6 +82,7 @@ internal object TestDatabaseFactory {
             tagDao = db.tagDao(),
             bookmarkDao = db.bookmarkDao(),
             attachmentDao = db.attachmentDao(),
+            reviewDao = db.reviewDao(),
             ftsIndexManager = ftsIndexManager,
             hydrator = hydrator,
             messageParser = messageParser,
@@ -110,6 +115,7 @@ internal object TestDatabaseFactory {
             tagDao = db.tagDao(),
             bookmarkDao = db.bookmarkDao(),
             attachmentDao = db.attachmentDao(),
+            reviewDao = db.reviewDao(),
             syncStateDao = db.syncStateDao(),
             ftsIndexManager = ftsIndexManager,
             hydrator = hydrator,
@@ -127,6 +133,12 @@ internal object TestDatabaseFactory {
             searchRepository = searchRepository,
             autoTagRuleRepository = autoTagRuleRepository,
             backupDataGateway = backupDataGateway,
+            weekReviewRepository = DefaultWeekReviewRepository(
+                database = db,
+                entryDao = db.entryDao(),
+                reviewDao = db.reviewDao(),
+                hydrator = hydrator,
+            ),
         )
     }
 }

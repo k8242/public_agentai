@@ -12,16 +12,19 @@ import io.github.k8242.threadlog.core.data.local.ThreadLogDatabase
 import io.github.k8242.threadlog.core.data.local.dao.AttachmentDao
 import io.github.k8242.threadlog.core.data.local.dao.BookmarkDao
 import io.github.k8242.threadlog.core.data.local.dao.EntryDao
+import io.github.k8242.threadlog.core.data.local.dao.ReviewDao
 import io.github.k8242.threadlog.core.data.local.dao.TagDao
 import io.github.k8242.threadlog.core.data.local.entity.AttachmentEntity
 import io.github.k8242.threadlog.core.data.local.entity.BookmarkEntity
 import io.github.k8242.threadlog.core.data.local.entity.EntryEntity
 import io.github.k8242.threadlog.core.data.local.entity.EntryTagEntity
+import io.github.k8242.threadlog.core.data.local.entity.NoteReviewEntity
 import io.github.k8242.threadlog.core.data.local.fts.FtsIndexManager
 import io.github.k8242.threadlog.core.data.local.inReadTransaction
 import io.github.k8242.threadlog.core.data.local.inWriteTransaction
 import io.github.k8242.threadlog.core.data.mapper.EntryContentHasher
 import io.github.k8242.threadlog.core.data.mapper.ReactionsJsonCodec
+import io.github.k8242.threadlog.core.data.mapper.ReviewFingerprints
 import io.github.k8242.threadlog.core.data.mapper.TagPathNormalizer
 import io.github.k8242.threadlog.core.data.mapper.toDomain
 import io.github.k8242.threadlog.core.model.Attachment
@@ -78,6 +81,7 @@ class DefaultEntryRepository @Inject constructor(
     private val tagDao: TagDao,
     private val bookmarkDao: BookmarkDao,
     private val attachmentDao: AttachmentDao,
+    private val reviewDao: ReviewDao,
     private val ftsIndexManager: FtsIndexManager,
     private val hydrator: EntryHydrator,
     private val messageParser: MessageParser,
@@ -111,6 +115,7 @@ class DefaultEntryRepository @Inject constructor(
                             includeHidden = includeHiddenPlaceholders,
                             untaggedOnly = filter.untaggedOnly,
                             hideTodos = filter.hideTodos,
+                            reviewFilter = filter.reviewFilter.name,
                         )
 
                         is ChatFeedFilter.Todos -> {
@@ -207,6 +212,7 @@ class DefaultEntryRepository @Inject constructor(
                     includeHiddenPlaceholders = includeHiddenPlaceholders,
                     untaggedOnly = filter.untaggedOnly,
                     hideTodos = filter.hideTodos,
+                    reviewFilter = filter.reviewFilter.name,
                     limit = safeLimit,
                     offset = safeOffset,
                 )
@@ -625,6 +631,30 @@ class DefaultEntryRepository @Inject constructor(
         }
     }
 
+    override suspend fun setReviewed(
+        entryIds: List<String>,
+        reviewed: Boolean,
+        nowMs: Long,
+    ) {
+        database.inWriteTransaction {
+            val entities = entryIds.distinct().mapNotNull { entryDao.getById(it) }
+            for (details in hydrator.hydrateEntries(entities)) {
+                // Nothing to clear, and a reviewed note keeps the date it was first marked.
+                if (if (reviewed) details.review?.isCurrent == true else details.review == null) continue
+                val fingerprint = ReviewFingerprints.note(details)
+                reviewDao.putNoteReview(
+                    NoteReviewEntity(
+                        entryId = details.entry.id,
+                        isReviewed = reviewed,
+                        markedAtMs = nowMs,
+                        reviewedFingerprint = fingerprint,
+                        currentFingerprint = fingerprint,
+                    ),
+                )
+            }
+        }
+    }
+
     override suspend fun setArchived(
         entryId: String,
         archived: Boolean,
@@ -728,12 +758,16 @@ class DefaultEntryRepository @Inject constructor(
                 if (filter.untaggedOnly && entryDao.entryHasVisibleTag(entry.id)) {
                     return@inReadTransaction null
                 }
+                if (!entryDao.entryMatchesReviewFilter(entry.id, filter.reviewFilter.name)) {
+                    return@inReadTransaction null
+                }
                 entryDao.countAheadAll(
                     targetCreatedAtMs = entry.createdAtMs,
                     targetId = entry.id,
                     includeHidden = includeHiddenPlaceholders,
                     untaggedOnly = filter.untaggedOnly,
                     hideTodos = filter.hideTodos,
+                    reviewFilter = filter.reviewFilter.name,
                 )
             }
 
@@ -828,6 +862,7 @@ class DefaultEntryRepository @Inject constructor(
                 includeHidden = includeHiddenPlaceholders,
                 untaggedOnly = filter.untaggedOnly,
                 hideTodos = filter.hideTodos,
+                reviewFilter = filter.reviewFilter.name,
             )
 
             ChatFeedFilter.Archived -> entryDao.getNewestEntryForDateOnOrBeforeArchived(
@@ -887,6 +922,7 @@ class DefaultEntryRepository @Inject constructor(
                 includeHidden = includeHiddenPlaceholders,
                 untaggedOnly = filter.untaggedOnly,
                 hideTodos = filter.hideTodos,
+                reviewFilter = filter.reviewFilter.name,
             )
 
             ChatFeedFilter.Archived -> entryDao.observeTimelineDateBucketsArchived()
@@ -1249,6 +1285,7 @@ class DefaultEntryRepository @Inject constructor(
             "entry_tags",
             "bookmarks",
             "attachments",
+            "note_reviews",
             emitInitialState = true,
         )
 
@@ -1267,7 +1304,7 @@ class DefaultEntryRepository @Inject constructor(
             bookmarkInvalidationJob = invalidationScope.launch(Dispatchers.IO) {
                 var isInitial = true
                 database.invalidationTracker
-                    .createFlow("bookmarks", emitInitialState = true)
+                    .createFlow("bookmarks", "note_reviews", emitInitialState = true)
                     .collect {
                         if (isInitial) {
                             isInitial = false

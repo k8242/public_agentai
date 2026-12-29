@@ -6,6 +6,7 @@ package io.github.k8242.threadlog.feature.views.summary
 import io.github.k8242.threadlog.core.model.EntryWithDetails
 import io.github.k8242.threadlog.core.model.TaskPriority
 import io.github.k8242.threadlog.core.model.TaskStatus
+import io.github.k8242.threadlog.core.model.WEEKLY_SUMMARY_TAG_PATH
 import java.math.BigDecimal
 import java.math.RoundingMode
 
@@ -21,6 +22,8 @@ data class WeeklySummary(
     val template: WeeklySummaryTemplate,
     val text: String,
     val stats: WeeklySummaryStats,
+    /** The notes [text] was built from, so a review mark covers exactly those. */
+    val entries: List<EntryWithDetails> = emptyList(),
 )
 
 /**
@@ -36,7 +39,7 @@ data class WeeklySummary(
 object WeeklySummaryBuilder {
 
     /** Tag given to summaries saved as notes, the same one the web app uses. */
-    const val SUMMARY_TAG_PATH = "digest/weekly"
+    const val SUMMARY_TAG_PATH = WEEKLY_SUMMARY_TAG_PATH
 
     private const val EMPTY_SECTION = "(none)"
     private const val EMPTY_DAY = "\u2014"
@@ -86,6 +89,7 @@ object WeeklySummaryBuilder {
                 openTodoCount = week.openTodos.size,
                 spendingTotal = week.spendingTotal,
             ),
+            entries = week.entries,
         )
     }
 

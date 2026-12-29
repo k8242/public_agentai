@@ -5,6 +5,7 @@ package io.github.k8242.threadlog.feature.views.weekly
 
 import io.github.k8242.threadlog.core.model.CompactEntrySummary
 import io.github.k8242.threadlog.core.model.EntryWithDetails
+import io.github.k8242.threadlog.core.model.WeekReview
 import io.github.k8242.threadlog.core.model.WeekStart
 
 /**
@@ -15,6 +16,8 @@ data class CompactWeekGroup(
     val weekLabel: String,
     val entryCount: Int,
     val days: List<CompactDayGroup>,
+    /** The review mark of the same Monday-to-Sunday week, or null when there is none. */
+    val review: WeekReview? = null,
 )
 
 /**
