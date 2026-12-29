@@ -90,6 +90,10 @@ python3 -m http.server 8080 --directory android_journal/companion_web
 
 GitHub Actions workflow [`.github/workflows/companion-web-pages.yml`](../.github/workflows/companion-web-pages.yml) runs the web unit test suite and deploys `android_journal/companion_web/` to **GitHub Pages** at `https://k8242.github.io/public_agentai/android_journal/` on pushes to `main`.
 
+## MCP Server (`mcp_server/`)
+
+Lets assistants such as Claude Desktop and Claude Code search the journal and add notes, through the synced Google Sheet. See [`mcp_server/README.md`](mcp_server/README.md) for setup.
+
 ## Public-Repository Security Notice
 
 `k8242/public_agentai` is a **public repository**. **NEVER** commit `local.properties`, `google-services.json`, `client_secret*.json`, `.keystore`/`.jks`/`.p12`/`.pem` files, signing properties, or personal OAuth client IDs/secrets. All of these patterns are excluded by `android_journal/.gitignore`.
