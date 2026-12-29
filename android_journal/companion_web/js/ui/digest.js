@@ -36,7 +36,6 @@ export const DEFAULT_TRACKER_EMOJIS = Object.freeze([
 ]);
 
 export const DEFAULT_SECTION_TAGS = Object.freeze({
-  topics: ['thoughts', 'thought', 'topics', 'topic', 'ideas', 'idea', 'reflection', 'journal'],
   chats: ['chats', 'chat', 'shares', 'share', 'groupchat', 'social'],
   reading: ['reading', 'read', 'books', 'book', 'media', 'watch', 'podcast', 'article', 'articles'],
   wins: ['wins', 'win', 'accomplishments', 'milestone'],
@@ -493,7 +492,7 @@ export const DIGEST_PLACEHOLDER_REFERENCE = Object.freeze([
   { token: '{{year}}', desc: 'ISO week-year (e.g. 2026)' },
   { token: '{{year_tag}}', desc: 'Year tag (e.g. z2026)' },
   { token: '{{entry_count}}', desc: 'Total notes logged in week' },
-  { token: '{{topics_by_day}}', desc: 'Topics/thoughts grouped by day (sun..mon)' },
+  { token: '{{topics_by_day}}', desc: 'Highlighted notes grouped by day (sun..mon)' },
   { token: '{{chats}}', desc: 'Entries tagged #chats / #shares' },
   { token: '{{reading_media}}', desc: 'Reading/media notes + captured bookmarks' },
   { token: '{{wins}}', desc: 'Wins, completed TODOs & highlights with [Day]' },
@@ -537,7 +536,6 @@ export function buildWeeklyDigestContext(entries, options = {}) {
   const emptyPlaceholder = options.emptyPlaceholder ?? '(none)';
 
   const sectionTags = {
-    topics: options.sectionTags?.topics || DEFAULT_SECTION_TAGS.topics,
     chats: options.sectionTags?.chats || DEFAULT_SECTION_TAGS.chats,
     reading: options.sectionTags?.reading || DEFAULT_SECTION_TAGS.reading,
     wins: options.sectionTags?.wins || DEFAULT_SECTION_TAGS.wins,
@@ -826,12 +824,6 @@ export function populateDigestTemplate(templateText, entries, options = {}) {
   const ctx = buildWeeklyDigestContext(entries, options);
   const { calendar } = ctx;
 
-  // Topics of thought: entries matching topics tags; if none explicitly tagged, fall back to non-spending notes
-  const hasAnyTopicTag = ctx.weekEntries.some((e) => entryMatchesAnyTag(e, ctx.sectionTags.topics));
-  const topicsPredicate = hasAnyTopicTag
-    ? (e) => entryMatchesAnyTag(e, ctx.sectionTags.topics)
-    : (e) => !entryMatchesAnyTag(e, ctx.sectionTags.spending);
-
   const staticTokens = {
     title: calendar.title,
     title_with_emoji: calendar.titleWithEmoji,
@@ -847,7 +839,8 @@ export function populateDigestTemplate(templateText, entries, options = {}) {
     entry_count: String(ctx.weekEntries.length),
     generated_at: new Date().toISOString().slice(0, 16).replace('T', ' '),
 
-    topics_by_day: renderDayGroupedEntries(ctx, topicsPredicate, { showEmptyDays: true }),
+    // Highlighted notes only: the daily logs already list every note.
+    topics_by_day: renderDayGroupedEntries(ctx, (e) => Boolean(e.isHighlighted), { showEmptyDays: true }),
     chats: renderEntryBullets(ctx, ctx.chatsEntries),
     reading_media:
       ctx.readingLines.length > 0

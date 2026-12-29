@@ -6,7 +6,8 @@ Tags: `jrnl` `keep-note` `z2026`
 - sun
   - —
 - sat
-  - —
+  - Cooked at home all week
+  - Highlighted but not a task
 - fri
   - —
 - thur
@@ -14,10 +15,9 @@ Tags: `jrnl` `keep-note` `z2026`
 - wed
   - —
 - tue
-  - Coffee count ☕x4 and one 🏃 before work
+  - —
 - mon
-  - Pastry at the bakery. — Old camera shops were cool.
-  - Flew home in the evening.
+  - —
 
 **Chats / Groupchat shares**
 

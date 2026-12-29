@@ -395,7 +395,6 @@ class ThreadLogCompanionApp {
       digestDeleteTemplateBtn: q('digest-delete-template-btn'),
       digestTagRulesToggle: q('digest-tag-rules-toggle'),
       digestTagRulesPanel: q('digest-tag-rules-panel'),
-      ruleTagsTopics: q('rule-tags-topics'),
       ruleTagsChats: q('rule-tags-chats'),
       ruleTagsReading: q('rule-tags-reading'),
       ruleTagsWins: q('rule-tags-wins'),
@@ -915,7 +914,6 @@ class ThreadLogCompanionApp {
 
   _syncDigestRuleInputs() {
     const rules = this.state.digestSectionTags;
-    this.dom.ruleTagsTopics.value = (rules.topics || []).join(', ');
     this.dom.ruleTagsChats.value = (rules.chats || []).join(', ');
     this.dom.ruleTagsReading.value = (rules.reading || []).join(', ');
     this.dom.ruleTagsWins.value = (rules.wins || []).join(', ');
@@ -930,7 +928,6 @@ class ThreadLogCompanionApp {
         .map((s) => s.trim().replace(/^#+/, ''))
         .filter(Boolean);
     this.state.digestSectionTags = {
-      topics: parse(this.dom.ruleTagsTopics.value),
       chats: parse(this.dom.ruleTagsChats.value),
       reading: parse(this.dom.ruleTagsReading.value),
       wins: parse(this.dom.ruleTagsWins.value),
@@ -3240,7 +3237,6 @@ class ThreadLogCompanionApp {
       d.digestTagRulesToggle.setAttribute('aria-expanded', String(opening));
     });
     [
-      d.ruleTagsTopics,
       d.ruleTagsChats,
       d.ruleTagsReading,
       d.ruleTagsWins,

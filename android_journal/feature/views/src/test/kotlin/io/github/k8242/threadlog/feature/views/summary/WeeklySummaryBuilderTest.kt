@@ -81,9 +81,29 @@ class WeeklySummaryBuilderTest {
     }
 
     @Test
+    fun `topics of thought lists highlighted notes only, whatever their tags`() {
+        val thoughts = listOf(ViewsTestData.tag("t", "thoughts"))
+        val summary = build(
+            ViewsTestData.entryDetails("plain", "2026-11-24", bodyPlain = "Tagged thought", tags = thoughts),
+            ViewsTestData.entryDetails("star", "2026-11-24", bodyPlain = "Big idea", isHighlighted = true),
+            template = WeeklySummaryTemplate.JOURNAL,
+        )
+
+        val topics = summary.text.substringAfter("**Topics of thought:**").substringBefore("**Chats")
+        assertThat(topics).contains("- tue\n  - Big idea\n- mon")
+        assertThat(topics).doesNotContain("Tagged thought")
+        assertThat(summary.text.substringAfter("**Tue 11/24:**")).contains("- Tagged thought")
+    }
+
+    @Test
     fun `display lines drop the repeated title and format headings, nesting and links`() {
         val summary = build(
-            ViewsTestData.entryDetails("a", "2026-11-24", bodyPlain = "Read [this](https://example.com/x)"),
+            ViewsTestData.entryDetails(
+                id = "a",
+                localDate = "2026-11-24",
+                bodyPlain = "Read [this](https://example.com/x)",
+                isHighlighted = true,
+            ),
             template = WeeklySummaryTemplate.JOURNAL,
         )
 

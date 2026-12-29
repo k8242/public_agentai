@@ -7,7 +7,8 @@ type: text/vnd.tiddlywiki
 * sun
 ** —
 * sat
-** —
+** Cooked at home all week
+** Highlighted but not a task
 * fri
 ** —
 * thur
@@ -15,10 +16,9 @@ type: text/vnd.tiddlywiki
 * wed
 ** —
 * tue
-** Coffee count ☕x4 and one 🏃 before work
+** —
 * mon
-** Pastry at the bakery. — Old camera shops were cool.
-** Flew home in the evening.
+** —
 
 ''Chats / Groupchat shares''
 

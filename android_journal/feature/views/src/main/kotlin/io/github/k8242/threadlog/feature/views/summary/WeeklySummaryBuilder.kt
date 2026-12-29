@@ -44,13 +44,11 @@ object WeeklySummaryBuilder {
     private const val MAX_DEPTH = 4
     private const val MAX_TAGS = 12
 
-    private val TOPIC_TAGS = setOf("thoughts", "thought", "topics", "topic", "ideas", "idea", "reflection", "journal")
     private val CHAT_TAGS = setOf("chats", "chat", "shares", "share", "groupchat", "social")
     private val READING_TAGS =
         setOf("reading", "read", "books", "book", "media", "watch", "podcast", "article", "articles")
     private val WIN_TAGS = setOf("wins", "win", "accomplishments", "milestone")
     private val TIL_TAGS = setOf("til", "learned", "learning")
-    private val SPENDING_TAGS = setOf("spending", "spend", "expense", "expenses", "money", "finance", "budget")
 
     private val TRACKER_EMOJIS = linkedSetOf(
         "☕", "🍷", "🍺", "🍶", "🥃", "🍵",
@@ -152,16 +150,11 @@ object WeeklySummaryBuilder {
             SummaryFormat.TIDDLYWIKI -> "${"*".repeat(depth)} $text"
         }
 
-        /** Notes tagged as topics or, when the week has none, every note not tagged as spending. */
-        private fun topicsByDay(): String {
-            val hasTopics = entries.any { it.hasAnyTag(TOPIC_TAGS) }
-            return newestDayFirst.flatMap { day ->
-                val topics = entriesByDate[day.dateKey].orEmpty()
-                    .filter { if (hasTopics) it.hasAnyTag(TOPIC_TAGS) else !it.hasAnyTag(SPENDING_TAGS) }
-                    .map { it.text() }
-                listOf(bullet(1, day.key)) + topics.ifEmpty { listOf(EMPTY_DAY) }.map { bullet(2, it) }
-            }.joinToString("\n")
-        }
+        /** Highlighted notes only: the daily logs already list every note. */
+        private fun topicsByDay(): String = newestDayFirst.flatMap { day ->
+            val topics = entriesByDate[day.dateKey].orEmpty().filter { it.entry.isHighlighted }.map { it.text() }
+            listOf(bullet(1, day.key)) + topics.ifEmpty { listOf(EMPTY_DAY) }.map { bullet(2, it) }
+        }.joinToString("\n")
 
         /** Every link saved in the week, plus notes tagged as reading that have no link of their own. */
         private fun readingLines(): List<String> {

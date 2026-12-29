@@ -9,11 +9,11 @@ type: text/vnd.tiddlywiki
 * sat
 ** —
 * fri
-** Paid $1200 rent and $35.50 for power
+** —
 * thur
 ** —
 * wed
-** An untagged note
+** —
 * tue
 ** —
 * mon
