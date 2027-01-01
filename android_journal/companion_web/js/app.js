@@ -1,6 +1,7 @@
 // Copyright (c) 2026 k8242
 // SPDX-License-Identifier: MIT
 
+import { applyUpdatedEntry, createSingleFlight, insertCreatedEntry } from './ui/feed.js';
 import { LanDataAdapter } from './api/lanAdapter.js';
 import { GoogleSheetsDriveAdapter } from './api/sheetsAdapter.js';
 import {
@@ -240,6 +241,9 @@ class ThreadLogCompanionApp {
     this._sseRefreshTimer = null;
     this._searchTimer = null;
     this._pinCooldownTimer = null;
+    /** Only the newest feed load may change the feed; see {@link _loadEntries}. */
+    this._feedLoadSeq = 0;
+    this._refreshSilent = createSingleFlight(() => this._runSilentRefresh());
 
     this.dom = this._bindDom();
     this._initTheme();
@@ -1261,10 +1265,7 @@ class ThreadLogCompanionApp {
     this._stopSse();
     this._unsubscribeSse = this.adapter.subscribeChanges(
       () => {
-        if (this._sseRefreshTimer) clearTimeout(this._sseRefreshTimer);
-        this._sseRefreshTimer = setTimeout(() => {
-          this._refreshSilent();
-        }, 220);
+        this._scheduleRefresh();
       },
       (status) => {
         if (this.connectionMode === 'lan') {
@@ -1272,6 +1273,15 @@ class ThreadLogCompanionApp {
         }
       },
     );
+  }
+
+  /** Refresh soon. Our own saves and the change events they cause share one refresh. */
+  _scheduleRefresh() {
+    if (this._sseRefreshTimer) clearTimeout(this._sseRefreshTimer);
+    this._sseRefreshTimer = setTimeout(() => {
+      this._sseRefreshTimer = null;
+      this._refreshSilent();
+    }, 220);
   }
 
   _stopSse() {
@@ -1308,7 +1318,7 @@ class ThreadLogCompanionApp {
     await this._loadEntries({ reset: true, scrollToBottom: true });
   }
 
-  async _refreshSilent() {
+  async _runSilentRefresh() {
     if (!this.adapter.isAuthenticated() && this.state.serverInfo?.requiresPin !== false) return;
     const el = this.dom.feedScroll;
     const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 110;
@@ -1400,7 +1410,10 @@ class ThreadLogCompanionApp {
   }
 
   async _loadEntries({ reset = true, limit = PAGE_LIMIT, scrollToBottom = false } = {}) {
-    if (this.state.isLoadingFeed) return;
+    // Loading an older page can wait; a reset replaces whatever load is still running, so that
+    // switching views during a slow refresh shows the new view.
+    if (!reset && this.state.isLoadingFeed) return;
+    const seq = ++this._feedLoadSeq;
     this.state.isLoadingFeed = true;
     const offset = reset ? 0 : this.state.entries.length;
     const prevScrollHeight = this.dom.feedScroll.scrollHeight;
@@ -1408,6 +1421,7 @@ class ThreadLogCompanionApp {
 
     try {
       const data = await this.adapter.getEntries(this._buildEntriesQuery({ offset, limit }));
+      if (seq !== this._feedLoadSeq) return;
       const incoming = (Array.isArray(data?.entries) ? data.entries : []).map(normalizeEntry);
 
       if (reset) {
@@ -1450,8 +1464,40 @@ class ThreadLogCompanionApp {
         });
       }
     } finally {
-      this.state.isLoadingFeed = false;
+      if (seq === this._feedLoadSeq) this.state.isLoadingFeed = false;
     }
+  }
+
+  /** Show `entries` now, and ignore any feed load that started before this change. */
+  _setEntriesLocally(entries) {
+    this._feedLoadSeq += 1;
+    this.state.isLoadingFeed = false;
+    this.state.entries = entries;
+    this._renderFeed();
+  }
+
+  /** @returns {boolean} false when the view has to be fetched to show the new entry. */
+  _showCreatedEntry(rawEntry) {
+    if (!rawEntry) return false;
+    const entries = insertCreatedEntry(
+      this.state.entries,
+      normalizeEntry(rawEntry),
+      this._buildEntriesQuery(),
+      this.state.hasMore,
+    );
+    if (!entries) return false;
+    this._setEntriesLocally(entries);
+    requestAnimationFrame(() => {
+      this.dom.feedScroll.scrollTop = this.dom.feedScroll.scrollHeight;
+    });
+    return true;
+  }
+
+  _showUpdatedEntry(rawEntry) {
+    if (!rawEntry) return;
+    this._setEntriesLocally(
+      applyUpdatedEntry(this.state.entries, normalizeEntry(rawEntry), this._buildEntriesQuery()),
+    );
   }
 
   /* ==================== Navigation & Context Defaults ==================== */
@@ -2321,12 +2367,13 @@ class ThreadLogCompanionApp {
     this.dom.composerSendBtn.disabled = true;
     try {
       if (s.composerEditEntry) {
-        await this.adapter.updateEntry(s.composerEditEntry.id, { bodyRaw });
+        const res = await this.adapter.updateEntry(s.composerEditEntry.id, { bodyRaw });
         s.composerEditEntry = null;
         this.dom.composerTextarea.value = '';
         this._autoResizeTextarea();
         this._renderComposerMeta();
-        await this._refreshSilent();
+        this._showUpdatedEntry(res?.entry);
+        this._scheduleRefresh();
         this.showToast('Note updated');
       } else {
         let createdAtMs = null;
@@ -2340,7 +2387,7 @@ class ThreadLogCompanionApp {
           return rest;
         });
 
-        await this.adapter.createEntry({
+        const res = await this.adapter.createEntry({
           bodyRaw,
           tagIds: [...s.composerTagIds],
           replyToId: s.composerReplyTo?.id ?? null,
@@ -2366,8 +2413,10 @@ class ThreadLogCompanionApp {
         this.dom.composerBackdateInput.value = '';
         this._syncComposerDefaultsToActiveView();
 
-        await this._loadTags();
-        await this._loadEntries({ reset: true, scrollToBottom: true });
+        if (!this._showCreatedEntry(res?.entry)) {
+          await this._loadEntries({ reset: true, scrollToBottom: true });
+        }
+        this._scheduleRefresh();
       }
     } catch (err) {
       this.showToast(err?.message || 'Failed to save note');
@@ -2400,8 +2449,9 @@ class ThreadLogCompanionApp {
 
   async _patchEntry(entryId, patch, toastMsg = '') {
     try {
-      await this.adapter.updateEntry(entryId, patch);
-      await this._refreshSilent();
+      const res = await this.adapter.updateEntry(entryId, patch);
+      this._showUpdatedEntry(res?.entry);
+      this._scheduleRefresh();
       if (toastMsg) this.showToast(toastMsg);
     } catch (err) {
       this.showToast(err?.message || 'Action failed');

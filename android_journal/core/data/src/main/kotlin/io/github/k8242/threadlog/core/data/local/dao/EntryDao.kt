@@ -26,8 +26,20 @@ private const val CLEAN_PLACEHOLDER_BODY_E =
         "ELSE $NORM_BODY_E " +
         "END"
 
+/**
+ * True for nearly every note, and far cheaper than cleaning the body: a hidden placeholder always
+ * contains "omitted", "deleted" or "attached:", unless invisible direction marks split the word.
+ * Plain ASCII notes (equal character and byte length) have no such marks and skip that slower scan.
+ * Without this check first, every count and feed query cleans the whole journal several times.
+ */
+private const val CANNOT_BE_PLACEHOLDER_E =
+    "(e.body_plain NOT LIKE '%omitted%' AND e.body_plain NOT LIKE '%deleted%' " +
+        "AND e.body_plain NOT LIKE '%attached:%' " +
+        "AND (length(e.body_plain) = length(CAST(e.body_plain AS BLOB)) OR e.body_plain NOT GLOB " +
+        "'*[' || char(8206, 8207, 65279, 8234, 8235, 8236, 8237, 8238) || ']*'))"
+
 private const val NOT_HIDDEN_PLACEHOLDER_E =
-    "(EXISTS (SELECT 1 FROM attachments a WHERE a.entry_id = e.id) OR (" +
+    "($CANNOT_BE_PLACEHOLDER_E OR EXISTS (SELECT 1 FROM attachments a WHERE a.entry_id = e.id) OR (" +
         "$CLEAN_PLACEHOLDER_BODY_E NOT IN (" +
         "'<media omitted>', 'media omitted', " +
         "'image omitted', 'video omitted', 'audio omitted', 'sticker omitted', 'gif omitted', 'document omitted', " +
@@ -105,11 +117,14 @@ interface EntryDao {
 
     // ---- Paging 3 feed queries ----
 
+    // The unary "+" in the All Notes queries keeps SQLite off the deleted/archived indexes, which
+    // match almost every row and force a full sort. It walks created_at_ms and stops at the limit.
+
     @Query(
         """
         SELECT e.* FROM entries e
-        WHERE e.deleted_at_ms IS NULL
-          AND e.archived_at_ms IS NULL
+        WHERE +e.deleted_at_ms IS NULL
+          AND +e.archived_at_ms IS NULL
           AND (:includeHidden = 1 OR $NOT_HIDDEN_PLACEHOLDER_E)
           AND (:untaggedOnly = 0 OR NOT EXISTS (
               SELECT 1 FROM entry_tags et
@@ -225,8 +240,8 @@ interface EntryDao {
     @Query(
         """
         SELECT e.* FROM entries e
-        WHERE e.deleted_at_ms IS NULL
-          AND e.archived_at_ms IS NULL
+        WHERE +e.deleted_at_ms IS NULL
+          AND +e.archived_at_ms IS NULL
           AND (:includeHiddenPlaceholders = 1 OR $NOT_HIDDEN_PLACEHOLDER_E)
           AND (:untaggedOnly = 0 OR NOT EXISTS (
               SELECT 1 FROM entry_tags et

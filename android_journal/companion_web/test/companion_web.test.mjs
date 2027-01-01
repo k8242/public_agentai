@@ -15,6 +15,12 @@ import {
   resolveTagColors,
   sortTags,
 } from '../js/ui/format.js';
+import {
+  applyUpdatedEntry,
+  createSingleFlight,
+  entryMatchesQuery,
+  insertCreatedEntry,
+} from '../js/ui/feed.js';
 import { LAN_TOKEN_STORAGE_KEY, LanDataAdapter } from '../js/api/lanAdapter.js';
 import { AdapterError } from '../js/api/dataAdapter.js';
 import {
@@ -250,6 +256,78 @@ describe('format.js', () => {
         '[DONE] Ship Stage 1 companion web UI #projects/threadlog',
       ].join('\n\n'),
     );
+  });
+});
+
+describe('feed.js (showing a saved note without refetching)', () => {
+  const entry = (id, createdAtMs, extra = {}) => ({
+    id,
+    createdAtMs,
+    isArchived: false,
+    taskStatus: 'NONE',
+    taskPriority: 'NONE',
+    tags: [],
+    ...extra,
+  });
+  const work = { tags: [{ id: 't1', fullPath: 'projects/Work/api' }] };
+  const loaded = [entry('c', 300), entry('a', 100)];
+
+  it('matches entries to views by the same rules as GET /api/entries', () => {
+    const todo = entry('t', 1, { taskStatus: 'TODO', taskPriority: 'HIGH', ...work });
+    assert.equal(entryMatchesQuery(todo, { mode: 'all' }), true);
+    assert.equal(entryMatchesQuery(todo, { mode: 'all', hideTodos: true }), false);
+    assert.equal(entryMatchesQuery(todo, { mode: 'all', untaggedOnly: true }), false);
+    assert.equal(entryMatchesQuery(todo, { mode: 'todos', todoMode: 'OPEN', priority: 'HIGH' }), true);
+    assert.equal(entryMatchesQuery(todo, { mode: 'todos', todoMode: 'OPEN', priority: 'LOW' }), false);
+    assert.equal(entryMatchesQuery(todo, { mode: 'todos', todoMode: 'DONE' }), false);
+    assert.equal(entryMatchesQuery(todo, { mode: 'tag', tagPath: 'projects/work' }), true);
+    assert.equal(entryMatchesQuery(todo, { mode: 'tag', tagPath: 'projects/wor' }), false);
+    assert.equal(entryMatchesQuery(entry('n', 1, work), { mode: 'tag', tagPath: 'projects', todoMode: 'ALL' }), false);
+    assert.equal(entryMatchesQuery(entry('x', 1, { isArchived: true }), { mode: 'all' }), false);
+    assert.equal(entryMatchesQuery(entry('x', 1, { isArchived: true }), { mode: 'archived' }), true);
+  });
+
+  it('inserts a created note in newest-first order without duplicating it', () => {
+    const ids = (list) => list.map((e) => e.id);
+    assert.deepEqual(ids(insertCreatedEntry(loaded, entry('d', 400), { mode: 'all' }, true)), ['d', 'c', 'a']);
+    assert.deepEqual(ids(insertCreatedEntry(loaded, entry('b', 200), { mode: 'all' }, true)), ['c', 'b', 'a']);
+    assert.deepEqual(ids(insertCreatedEntry(loaded, entry('c', 300), { mode: 'all' }, true)), ['c', 'a']);
+    assert.deepEqual(ids(insertCreatedEntry(loaded, entry('0', 50), { mode: 'all' }, false)), ['c', 'a', '0']);
+  });
+
+  it('leaves placement to the server when the page cannot decide it', () => {
+    assert.equal(insertCreatedEntry(loaded, entry('0', 50), { mode: 'all' }, true), null);
+    assert.equal(insertCreatedEntry(loaded, entry('d', 400), { mode: 'all', q: 'x' }, false), null);
+    assert.equal(insertCreatedEntry(loaded, entry('d', 400), { mode: 'todos', todoMode: 'OPEN' }, false), null);
+    assert.equal(
+      insertCreatedEntry(loaded, entry('d', 400, { taskStatus: 'TODO' }), { mode: 'todos', sort: 'PRIORITY' }, false),
+      null,
+    );
+  });
+
+  it('replaces an edited note, and drops it once it leaves the view', () => {
+    const done = entry('c', 300, { taskStatus: 'DONE' });
+    assert.equal(applyUpdatedEntry(loaded, done, { mode: 'all' })[0], done);
+    assert.deepEqual(
+      applyUpdatedEntry(loaded, done, { mode: 'todos', todoMode: 'OPEN' }).map((e) => e.id),
+      ['a'],
+    );
+  });
+
+  it('collapses a burst of refreshes into one running and one following', async () => {
+    let runs = 0;
+    let active = 0;
+    const refresh = createSingleFlight(async () => {
+      runs += 1;
+      active += 1;
+      assert.equal(active, 1);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      active -= 1;
+    });
+    await Promise.all([refresh(), refresh(), refresh(), refresh()]);
+    assert.equal(runs, 2);
+    await refresh();
+    assert.equal(runs, 3);
   });
 });
 

@@ -14,6 +14,7 @@ import io.github.k8242.threadlog.core.model.contract.PendingAttachment
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
@@ -34,6 +35,43 @@ class CompanionRepositoryHelpersTest {
     @After
     fun tearDown() {
         graph.close()
+    }
+
+    /** The cheap pre-check in EntryDao must never let a placeholder through or hide a real note. */
+    @Test
+    fun hiddenPlaceholders_areRecognisedInEveryForm_andSimilarNotesStayVisible() = runTest {
+        val rtl = "\u200F"
+        val hidden = listOf(
+            "<Media omitted>",
+            "IMAGE OMITTED",
+            "Alex: video omitted",
+            "This message was deleted.",
+            "You deleted this message",
+            "$rtl<Media omitted>",
+            "<Media om${rtl}itted>",
+            "<attached: photo.jpg>",
+            "<atta\u202Cched: photo.jpg>",
+        )
+        val visible = listOf(
+            "I omitted the last step",
+            "Alex deleted this message yesterday",
+            "see <attached: photo.jpg> for details",
+            "Plain note",
+            "${rtl}Plain note with a direction mark",
+        )
+        (hidden + visible).forEachIndexed { index, body ->
+            graph.entryRepository.createEntry(
+                bodyRaw = body,
+                userTagIds = emptyList(),
+                nowMs = 1_763_600_000_000L + index,
+                zoneId = "UTC",
+            )
+        }
+
+        val shown = graph.entryRepository.getEntriesPage(ChatFeedFilter.All())
+
+        assertThat(shown.map { it.entry.bodyRaw }).containsExactlyElementsIn(visible.reversed()).inOrder()
+        assertThat(graph.entryRepository.observeDrawerOverview().first().totalEntryCount).isEqualTo(visible.size)
     }
 
     @Test
