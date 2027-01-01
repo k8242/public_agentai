@@ -56,7 +56,7 @@
       </div>
 
       <div class="header-right">
-        <button id="digest-open-btn" class="btn btn-secondary btn-sm stage3-only hidden" type="button" title="Generate template-populated Weekly Digest">
+        <button id="digest-open-btn" class="btn btn-secondary btn-sm" type="button" title="Generate template-populated Weekly Digest">
           <span aria-hidden="true">📅</span>
           <span class="btn-hide-xs">Digest</span>
         </button>
@@ -123,6 +123,29 @@
             <span id="nav-count-todos" class="nav-badge badge-accent">0</span>
           </button>
 
+          <button class="nav-item" data-nav="weekly" type="button">
+            <span class="nav-item-label">
+              <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+                <rect x="3" y="4" width="18" height="5" rx="1"></rect>
+                <line x1="3" y1="14" x2="21" y2="14"></line>
+                <line x1="3" y1="19" x2="21" y2="19"></line>
+              </svg>
+              <span>Weekly</span>
+            </span>
+          </button>
+
+          <button class="nav-item" data-nav="calendar" type="button">
+            <span class="nav-item-label">
+              <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+                <rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect>
+                <line x1="16" y1="2" x2="16" y2="6"></line>
+                <line x1="8" y1="2" x2="8" y2="6"></line>
+                <line x1="3" y1="10" x2="21" y2="10"></line>
+              </svg>
+              <span>Calendar</span>
+            </span>
+          </button>
+
           <button class="nav-item" data-nav="archived" type="button">
             <span class="nav-item-label">
               <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
@@ -135,7 +158,7 @@
             <span id="nav-count-archived" class="nav-badge">0</span>
           </button>
 
-          <button id="sidebar-digest-btn" class="nav-item nav-item-tool stage3-only hidden" type="button">
+          <button id="sidebar-digest-btn" class="nav-item nav-item-tool" type="button">
             <span class="nav-item-label">
               <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
                 <rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect>
@@ -211,6 +234,7 @@
             <div id="load-older-wrap" class="load-older-wrap hidden">
               <button id="load-older-btn" class="btn btn-secondary btn-sm" type="button">Load older notes</button>
             </div>
+            <div id="calendar-grid" class="calendar-grid hidden"></div>
             <div id="feed-list" class="feed-list"></div>
             <div id="feed-empty" class="feed-empty hidden">
               <div class="empty-icon" aria-hidden="true">📝</div>
@@ -537,7 +561,7 @@
     </div>
   </div>
 
-  <!-- Weekly Digest Summary Studio Modal (Stage 3) -->
+  <!-- Weekly Digest Summary Studio Modal -->
   <div id="digest-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="digest-modal-title">
     <div class="modal-card modal-xl digest-modal-card">
       <div class="modal-header digest-header">

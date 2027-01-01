@@ -15,6 +15,14 @@ import {
   resolveTagColors,
   sortTags,
 } from '../js/ui/format.js';
+import {
+  buildMonthGrid,
+  densityDots,
+  groupByDayNewestFirst,
+  shiftMonth,
+  weekContaining,
+  weekdayHeaders,
+} from '../js/ui/calendar.js';
 import { LAN_TOKEN_STORAGE_KEY, LanDataAdapter } from '../js/api/lanAdapter.js';
 import { AdapterError } from '../js/api/dataAdapter.js';
 import {
@@ -1113,6 +1121,96 @@ describe('Stage 3 GoogleSheetsDriveAdapter (Mock Sheets v4 + Drive v3 + Offline)
       bytes: exportedZip.bytes,
     });
     assert.equal(imported.entryCount, sample.entryCount);
+  });
+});
+
+describe('Weekly and Calendar views', () => {
+  it('labels weeks as the phone does, for both week starts', () => {
+    assert.deepEqual(weekContaining('2026-11-29', 'MONDAY'), {
+      start: '2026-11-23',
+      end: '2026-11-29',
+      label: 'Week 48 · Nov 23–29',
+    });
+    assert.deepEqual(weekContaining('2026-11-29', 'SUNDAY'), {
+      start: '2026-11-29',
+      end: '2026-12-05',
+      label: 'Week 48 · Nov 29–Dec 5',
+    });
+    assert.equal(weekContaining('2027-01-01').label, 'Week 53 · Dec 28–Jan 3');
+    assert.equal(weekContaining('2025-12-31').label, 'Week 1 · Dec 29–Jan 4');
+  });
+
+  it('builds month grids aligned to the week start', () => {
+    const monday = buildMonthGrid('2026-11', 'MONDAY');
+    assert.equal(monday.length, 42);
+    assert.equal(monday.indexOf('2026-11-01'), 6);
+    assert.equal(monday.filter(Boolean).length, 30);
+    const sunday = buildMonthGrid('2026-11', 'SUNDAY');
+    assert.equal(sunday.length, 35);
+    assert.equal(sunday[0], '2026-11-01');
+    assert.equal(buildMonthGrid('2028-02').filter(Boolean).at(-1), '2028-02-29');
+    assert.equal(weekdayHeaders('SUNDAY')[0], 'Sun');
+    assert.equal(shiftMonth('2026-12', 1), '2027-01');
+    assert.equal(shiftMonth('2026-01', -1), '2025-12');
+    assert.deepEqual([0, 1, 3, 4].map(densityDots), [0, 1, 2, 3]);
+  });
+
+  it('groups entries by day, newest first', () => {
+    const groups = groupByDayNewestFirst([
+      { id: 'a', localDate: '2026-11-23', createdAtMs: 1 },
+      { id: 'b', localDate: '2026-11-24', createdAtMs: 3 },
+      { id: 'c', localDate: '2026-11-23', createdAtMs: 2 },
+    ]);
+    assert.deepEqual(
+      groups.map((g) => [g.date, g.entries.map((e) => e.id)]),
+      [
+        ['2026-11-24', ['b']],
+        ['2026-11-23', ['c', 'a']],
+      ],
+    );
+  });
+
+  it('asks the phone for dates and months with an optional tag', async () => {
+    const urls = [];
+    const adapter = new LanDataAdapter({
+      storage: { getItem: () => 'tok', setItem() {}, removeItem() {} },
+      fetchImpl: async (url) => {
+        urls.push(url);
+        return new Response('{"entries":[],"days":[]}', { headers: { 'Content-Type': 'application/json' } });
+      },
+    });
+    await adapter.getEntriesByDate({ from: '2026-11-23', to: '2026-11-29' });
+    await adapter.getCalendarMonth({ month: '2026-11', tagPath: 'projects/a b' });
+    assert.deepEqual(urls, [
+      '/api/entries/by-date?from=2026-11-23&to=2026-11-29',
+      '/api/calendar?month=2026-11&tagPath=projects%2Fa+b',
+    ]);
+  });
+
+  it('answers the same questions from the standalone workspace', async () => {
+    const adapter = new GoogleSheetsDriveAdapter();
+    await adapter.connectOffline({ resumeSaved: false });
+    const { tag } = await adapter.createTag('projects/app');
+    const { tag: sibling } = await adapter.createTag('projects/apple');
+    const add = (bodyRaw, iso, extra = {}) =>
+      adapter.createEntry({ bodyRaw, createdAtMs: Date.parse(iso), zoneId: 'UTC', ...extra });
+    await add('before', '2026-11-22T12:00:00Z');
+    await add('task', '2026-11-23T12:00:00Z', { tagIds: [tag.id], isTask: true });
+    const { entry: archived } = await add('archived', '2026-11-23T13:00:00Z');
+    await adapter.updateEntry(archived.id, { archived: true });
+    await add('sibling', '2026-11-29T12:00:00Z', { tagIds: [sibling.id] });
+
+    const week = { from: '2026-11-23', to: '2026-11-29' };
+    const bodies = async (params) =>
+      (await adapter.getEntriesByDate(params)).entries.map((e) => e.bodyRaw).sort();
+    assert.deepEqual(await bodies(week), ['sibling', 'task']);
+    assert.deepEqual(await bodies({ ...week, tagPath: 'projects/app' }), ['task']);
+    assert.deepEqual(await bodies({ ...week, tagPath: 'projects' }), ['sibling', 'task']);
+
+    const { days } = await adapter.getCalendarMonth({ month: '2026-11', tagPath: 'projects/app' });
+    assert.deepEqual(days, [
+      { localDate: '2026-11-23', entryCount: 1, openTodoCount: 1, completedTodoCount: 0 },
+    ]);
   });
 });
 

@@ -48,6 +48,8 @@ import java.io.InputStreamReader
 import java.net.Socket
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
+import java.time.Instant
+import java.time.ZoneId
 import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
@@ -57,6 +59,7 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.encodeToString
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -478,6 +481,59 @@ class CompanionHttpServerTest {
     }
 
     @Test
+    fun weeklyAndCalendarEndpointsReturnEntriesAndCountsByDate() = runBlocking {
+        val token = pairAndGetToken()
+        store.setWeekStart(WeekStart.SUNDAY)
+        val tag = store.createOrGetTagByPath("projects/companion", emptyList())
+        suspend fun add(body: String, iso: String, tags: List<String> = emptyList(), status: TaskStatus = TaskStatus.NONE) =
+            store.createEntry(
+                bodyRaw = body,
+                userTagIds = tags,
+                replyToId = null,
+                pendingAttachments = emptyList(),
+                nowMs = Instant.parse(iso).toEpochMilli(),
+                zoneId = "UTC",
+                taskStatus = status,
+                taskPriority = TaskPriority.NONE,
+            )
+        add("Before", "2026-11-22T12:00:00Z")
+        add("Monday", "2026-11-23T12:00:00Z", tags = listOf(tag.id), status = TaskStatus.TODO)
+        add("Sunday", "2026-11-29T12:00:00Z")
+        add("December", "2026-12-01T12:00:00Z")
+
+        val tags = executeJson<TagsResponseDto>(authedGet("/api/tags", token), 200)
+        assertThat(tags.weekStart).isEqualTo("SUNDAY")
+
+        val week = "/api/entries/by-date?from=2026-11-23&to=2026-11-29"
+        val entries = executeJson<EntriesByDateResponseDto>(authedGet(week, token), 200).entries
+        assertThat(entries.map { it.bodyRaw }).containsExactly("Monday", "Sunday").inOrder()
+        val tagged = executeJson<EntriesByDateResponseDto>(
+            authedGet("$week&tagPath=projects/companion", token),
+            200,
+        ).entries
+        assertThat(tagged.map { it.bodyRaw }).containsExactly("Monday")
+
+        val month = executeJson<CalendarMonthResponseDto>(authedGet("/api/calendar?month=2026-11", token), 200)
+        assertThat(month.days).containsExactly(
+            CalendarDayDto("2026-11-22", entryCount = 1, openTodoCount = 0, completedTodoCount = 0),
+            CalendarDayDto("2026-11-23", entryCount = 1, openTodoCount = 1, completedTodoCount = 0),
+            CalendarDayDto("2026-11-29", entryCount = 1, openTodoCount = 0, completedTodoCount = 0),
+        )
+
+        listOf(
+            "/api/entries/by-date?from=2026-11-23",
+            "/api/entries/by-date?from=2026-11-31&to=2026-12-01",
+            "/api/entries/by-date?from=2026-11-29&to=2026-11-23",
+            "/api/entries/by-date?from=2026-01-01&to=2026-12-31",
+            "/api/calendar?month=2026-13",
+        ).forEach { path ->
+            executeJson<ErrorDto>(authedGet(path, token), expectedStatus = 400)
+        }
+        executeJson<ErrorDto>(Request.Builder().url("$baseUrl$week").build(), expectedStatus = 401)
+        Unit
+    }
+
+    @Test
     fun sseEventsStreamEmitsConnectedAndLiveDataVersionChanges() {
         val token = pairAndGetToken()
 
@@ -689,7 +745,7 @@ private class InMemoryJournalStore :
             id = id,
             createdAtMs = nowMs,
             zoneId = zoneId ?: "UTC",
-            localDate = "2026-11-29",
+            localDate = Instant.ofEpochMilli(nowMs).atZone(ZoneId.of(zoneId ?: "UTC")).toLocalDate().toString(),
             isoWeek = "2026-W48",
             bodyRaw = bodyRaw,
             bodyPlain = bodyRaw,
@@ -891,9 +947,27 @@ private class InMemoryJournalStore :
 
     override fun observeCompactSummaries(): Flow<List<CompactEntrySummary>> = flowOf(emptyList())
     override fun observeCalendarDayCounts(yearMonth: String, filterTagPathPrefix: String?): Flow<List<CalendarDayCount>> =
-        flowOf(emptyList())
+        flowOf(
+            unarchived(filterTagPathPrefix)
+                .filter { it.entry.localDate.startsWith(yearMonth) }
+                .groupBy { it.entry.localDate }
+                .map { (date, items) ->
+                    CalendarDayCount(
+                        localDate = date,
+                        entryCount = items.size,
+                        openTodoCount = items.count { it.entry.taskStatus == TaskStatus.TODO },
+                        completedTodoCount = items.count { it.entry.taskStatus == TaskStatus.DONE },
+                    )
+                },
+        )
     override fun observeEntriesForDate(localDate: String, filterTagPathPrefix: String?): Flow<List<EntryWithDetails>> =
-        flowOf(emptyList())
+        flowOf(unarchived(filterTagPathPrefix).filter { it.entry.localDate == localDate })
+
+    private fun unarchived(tagPath: String?): List<EntryWithDetails> = entries.values
+        .filter { !it.isDeleted && !it.isArchived }
+        .map(::hydrate)
+        .filter { item -> tagPath == null || item.visibleTags.any { it.tag.fullPath == tagPath } }
+
     override fun observeContextWindow(startMs: Long, endMs: Long): Flow<List<EntryWithDetails>> = flowOf(emptyList())
     override fun observeEntriesWithPendingAutoTags(): Flow<List<EntryWithDetails>> = flowOf(emptyList())
 

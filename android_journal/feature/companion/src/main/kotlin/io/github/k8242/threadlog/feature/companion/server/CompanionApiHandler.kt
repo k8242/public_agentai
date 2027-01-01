@@ -29,6 +29,10 @@ import io.github.k8242.threadlog.core.model.contract.SettingsRepository
 import io.github.k8242.threadlog.core.model.contract.TagRepository
 import java.io.File
 import java.nio.charset.StandardCharsets
+import java.time.DateTimeException
+import java.time.LocalDate
+import java.time.YearMonth
+import java.time.temporal.ChronoUnit
 import java.util.Locale
 import javax.inject.Inject
 import javax.inject.Named
@@ -192,6 +196,8 @@ class CompanionApiHandler @Inject constructor(
             method == "PATCH" && path == "/api/settings" -> handlePatchSettings(request)
 
             method == "GET" && path == "/api/entries" -> handleGetEntries(request)
+            method == "GET" && path == "/api/entries/by-date" -> handleGetEntriesByDate(request)
+            method == "GET" && path == "/api/calendar" -> handleGetCalendarMonth(request)
             method == "POST" && path == "/api/entries" -> handleCreateEntry(request)
 
             method == "POST" && path.startsWith("/api/entries/") && path.endsWith("/restore") -> {
@@ -246,6 +252,7 @@ class CompanionApiHandler @Inject constructor(
 
         val response = TagsResponseDto(
             tagSortOrder = sortOrder.name,
+            weekStart = settings.weekStart.name,
             overview = overview.toDto(),
             tags = sortedSummaries.map { it.toDto(displayLabels[it.tag.id]) },
             recentTags = recentTags.map { it.toDto(displayLabels[it.id]) },
@@ -417,6 +424,49 @@ class CompanionApiHandler @Inject constructor(
                     openCount = todoCounts.openCount,
                     completedCount = todoCounts.completedCount,
                 ),
+            ),
+        )
+    }
+
+    /** Every unarchived entry from `from` to `to`, oldest first, for the Weekly and Calendar views. */
+    private suspend fun handleGetEntriesByDate(request: CompanionHttpRequest): CompanionHttpResponse {
+        val from = parseOrNull(request.queryParams["from"], LocalDate::parse)
+        val to = parseOrNull(request.queryParams["to"], LocalDate::parse)
+        if (from == null || to == null) {
+            return errorJson(400, "Bad Request", "from and to must be YYYY-MM-DD dates")
+        }
+        val dayCount = ChronoUnit.DAYS.between(from, to) + 1
+        if (dayCount !in 1..MAX_DATE_RANGE_DAYS) {
+            return errorJson(400, "Bad Request", "Date range must be 1 to $MAX_DATE_RANGE_DAYS days")
+        }
+        val tagPath = request.queryParams["tagPath"]?.trim()?.takeIf { it.isNotEmpty() }
+        val entries = (0 until dayCount).flatMap { offset ->
+            entryRepository.observeEntriesForDate(from.plusDays(offset).toString(), tagPath).first()
+        }
+        return jsonResponse(
+            200,
+            "OK",
+            EntriesByDateResponseDto(entries = entries.map { it.toCompanionDto() }),
+        )
+    }
+
+    private suspend fun handleGetCalendarMonth(request: CompanionHttpRequest): CompanionHttpResponse {
+        val month = parseOrNull(request.queryParams["month"], YearMonth::parse)
+            ?: return errorJson(400, "Bad Request", "month must be YYYY-MM")
+        val tagPath = request.queryParams["tagPath"]?.trim()?.takeIf { it.isNotEmpty() }
+        val days = entryRepository.observeCalendarDayCounts(month.toString(), tagPath).first()
+        return jsonResponse(
+            200,
+            "OK",
+            CalendarMonthResponseDto(
+                days = days.map {
+                    CalendarDayDto(
+                        localDate = it.localDate,
+                        entryCount = it.entryCount,
+                        openTodoCount = it.openTodoCount,
+                        completedTodoCount = it.completedTodoCount,
+                    )
+                },
             ),
         )
     }
@@ -900,6 +950,12 @@ class CompanionApiHandler @Inject constructor(
         return relative
     }
 
+    private fun <T> parseOrNull(raw: String?, parse: (CharSequence) -> T): T? = try {
+        raw?.trim()?.let(parse)
+    } catch (_: DateTimeException) {
+        null
+    }
+
     private fun parseBooleanFlag(raw: String?): Boolean {
         val normalized = raw?.trim()?.lowercase(Locale.ROOT) ?: return false
         return normalized == "true" || normalized == "1" || normalized == "yes"
@@ -960,6 +1016,7 @@ class CompanionApiHandler @Inject constructor(
         const val MAX_JSON_BODY_BYTES: Long = 1L * 1024L * 1024L
         private const val DEFAULT_PAGE_LIMIT: Int = 50
         private const val MAX_PAGE_LIMIT: Int = 200
+        private const val MAX_DATE_RANGE_DAYS: Int = 31
         private const val RECENT_TAGS_LIMIT: Int = 6
         private const val MIME_JSON: String = "application/json; charset=utf-8"
 

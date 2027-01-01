@@ -2084,6 +2084,36 @@ export class GoogleSheetsDriveAdapter extends DataAdapter {
     });
   }
 
+  /** @param {{ from: string, to: string, tagPath?: string }} params */
+  async getEntriesByDate({ from, to, tagPath = '' }) {
+    const wanted = normalizeTagPath(tagPath).toLowerCase();
+    const entries = (await this.getAllEntries({ startDate: from, endDate: to })).filter(
+      (e) =>
+        !wanted ||
+        e.tags.some((t) => `${normalizeTagPath(t.fullPath).toLowerCase()}/`.startsWith(`${wanted}/`)),
+    );
+    return { entries };
+  }
+
+  /** @param {{ month: string, tagPath?: string }} params */
+  async getCalendarMonth({ month, tagPath = '' }) {
+    const { entries } = await this.getEntriesByDate({ from: `${month}-01`, to: `${month}-31`, tagPath });
+    const days = new Map();
+    for (const e of entries) {
+      const day = days.get(e.localDate) ?? {
+        localDate: e.localDate,
+        entryCount: 0,
+        openTodoCount: 0,
+        completedTodoCount: 0,
+      };
+      day.entryCount += 1;
+      if (e.taskStatus === 'TODO') day.openTodoCount += 1;
+      if (e.taskStatus === 'DONE') day.completedTodoCount += 1;
+      days.set(e.localDate, day);
+    }
+    return { days: [...days.values()] };
+  }
+
   async createEntry(payload) {
     const nowMs = payload.createdAtMs != null ? Number(payload.createdAtMs) : Date.now();
     const zoneId = payload.zoneId || Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
