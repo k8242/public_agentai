@@ -299,6 +299,7 @@ describe('feed.js (showing a saved note without refetching)', () => {
     assert.equal(insertCreatedEntry(loaded, entry('0', 50), { mode: 'all' }, true), null);
     assert.equal(insertCreatedEntry(loaded, entry('d', 400), { mode: 'all', q: 'x' }, false), null);
     assert.equal(insertCreatedEntry(loaded, entry('d', 400), { mode: 'todos', todoMode: 'OPEN' }, false), null);
+    assert.equal(insertCreatedEntry(loaded, entry('d', 400), { mode: 'some-new-view' }, false), null);
     assert.equal(
       insertCreatedEntry(loaded, entry('d', 400, { taskStatus: 'TODO' }), { mode: 'todos', sort: 'PRIORITY' }, false),
       null,

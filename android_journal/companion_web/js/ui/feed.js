@@ -6,6 +6,9 @@
  * waiting for the whole tag list and feed to be fetched again.
  */
 
+/** Views whose contents can be worked out here. In any other view the next refresh decides. */
+const KNOWN_MODES = new Set(['all', 'todos', 'tag', 'archived']);
+
 function hasTagInSubtree(entry, tagPath) {
   const target = String(tagPath).toLowerCase();
   return (entry.tags || []).some((t) => {
@@ -52,7 +55,7 @@ export function entryMatchesQuery(entry, query) {
  * @returns {Object[]|null} the new list, or null when only the server can place the entry.
  */
 export function insertCreatedEntry(entries, entry, query, hasMore) {
-  if (!entry?.id || query.q || query.sort === 'PRIORITY') return null;
+  if (!entry?.id || !KNOWN_MODES.has(query.mode) || query.q || query.sort === 'PRIORITY') return null;
   if (!entryMatchesQuery(entry, query)) return null;
   const rest = entries.filter((e) => e.id !== entry.id);
   const index = rest.findIndex(
@@ -71,7 +74,9 @@ export function insertCreatedEntry(entries, entry, query, hasMore) {
  */
 export function applyUpdatedEntry(entries, entry, query) {
   if (!entry?.id) return entries;
-  if (!entryMatchesQuery(entry, query)) return entries.filter((e) => e.id !== entry.id);
+  if (KNOWN_MODES.has(query.mode) && !entryMatchesQuery(entry, query)) {
+    return entries.filter((e) => e.id !== entry.id);
+  }
   return entries.map((e) => (e.id === entry.id ? entry : e));
 }
 
