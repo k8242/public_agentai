@@ -1361,6 +1361,164 @@ a {
   font-size: 13.5px;
 }
 
+/* ==================== Weekly & Calendar Views ==================== */
+
+.date-view-label {
+  min-width: 150px;
+  text-align: center;
+  font-size: 13.5px;
+}
+
+.filter-pill:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.week-day {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 10px;
+}
+
+.week-day-heading {
+  margin: 6px 2px 2px;
+  font-size: 13px;
+  font-weight: 650;
+}
+
+.week-day-heading span {
+  margin-left: 6px;
+  font-weight: 500;
+  color: var(--text-muted);
+}
+
+.week-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 7px 10px;
+  border: 1px solid var(--border-subtle);
+  border-left: 3px solid var(--border-subtle);
+  border-radius: var(--radius-xs);
+  background: var(--bg-surface);
+  text-align: left;
+  cursor: pointer;
+}
+
+.week-row:hover {
+  background: var(--bg-hover);
+}
+
+.week-row.priority-HIGH {
+  border-left-color: var(--priority-high);
+}
+
+.week-row.priority-MEDIUM {
+  border-left-color: var(--priority-medium);
+}
+
+.week-row.priority-LOW {
+  border-left-color: var(--priority-low);
+}
+
+.week-row-time {
+  flex: 0 0 64px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.week-row-marks {
+  flex: none;
+  font-size: 12.5px;
+}
+
+.week-row-preview {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.calendar-grid {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 2px;
+  width: 100%;
+  max-width: 560px;
+  margin: 0 auto 6px;
+  padding: 10px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+}
+
+.calendar-weekday {
+  padding-bottom: 4px;
+  text-align: center;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.calendar-day {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  padding: 3px 0 4px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  cursor: pointer;
+}
+
+.calendar-day:hover {
+  background: var(--bg-hover);
+}
+
+.calendar-day-number {
+  width: 30px;
+  height: 30px;
+  border: 1.5px solid transparent;
+  border-radius: 50%;
+  line-height: 27px;
+  text-align: center;
+  font-size: 13px;
+}
+
+.calendar-day.today .calendar-day-number {
+  border-color: var(--accent);
+  color: var(--accent);
+  font-weight: 700;
+}
+
+.calendar-day.selected .calendar-day-number {
+  border-color: var(--accent-hover);
+  background: var(--accent-hover);
+  color: var(--bg-surface);
+  font-weight: 700;
+}
+
+.calendar-dots {
+  display: flex;
+  gap: 2px;
+  height: 5px;
+}
+
+.calendar-dots i {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+.calendar-dots i.todo {
+  background: var(--priority-high);
+}
+
 /* ==================== Composer & Multi-Select Batch Bar ==================== */
 
 .composer-bar {
@@ -2103,6 +2261,11 @@ a {
   }
 
   .btn-hide-xs {
+    display: none;
+  }
+
+  /* The sidebar also has it, and the header has no room. */
+  #digest-open-btn {
     display: none;
   }
 }

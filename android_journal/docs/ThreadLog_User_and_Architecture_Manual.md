@@ -111,7 +111,8 @@
 - **3-Way Dry-Run Diff Engine**: Computes SHA-256 hashes across Local, Remote, and Base snapshots, presenting a diff modal before committing changes.
 - **Editing the Sheet by Hand**: Rows edited or added directly in Google Sheets are picked up by the next **Sync Now** or scheduled sync, and a note changed in both places is reported as a conflict. Deleting a whole row does not delete the note, which is written back on the next push; set its `deleted` cell to `true` instead. A manual one-way push overwrites the sheet without checking it.
 - **Wi-Fi Companion**: Serves the web client from the phone to a browser on the same Wi-Fi, paired with a 6-digit PIN. Traffic is unencrypted HTTP, so use it only on networks you trust. On Android 15+, the system stops the server after 6 hours in the background; start it again from the app.
-- **Standalone Web App**: The same web client, hosted on GitHub Pages, syncs directly with Google Sheets and Drive or works offline from backup files. It also has the Weekly Digest, which the Android app does not.
+- **Weekly, Calendar and Weekly Digest on the Web**: Both ways of using the web client have them. Weekly lists one week at a time by day, and its **Summary** button opens the Weekly Digest. Calendar shows a month with dots for notes and open TODOs, a tag filter, and the selected day's notes. Over Wi-Fi, weeks start on the day chosen in the phone's settings; the standalone app uses Monday. Digest weeks always run Monday to Sunday.
+- **Standalone Web App**: The same web client, hosted on GitHub Pages, syncs directly with Google Sheets and Drive or works offline from backup files.
 - **Offline Codecs**: Export and import full journal databases as CSV, XLSX, or ZIP (JSON database + media directory) via Android SAF with zero cloud dependencies.
 
 ---
@@ -293,6 +294,5 @@ Planned work and known bugs are tracked in [GitHub issues](https://github.com/k8
 - **AI auto-tagging**: `AutoTagProvider` in `:core:model` is pluggable, but only the offline rule-based `OfflineRuleAutoTagger` exists.
 - **Audio and video notes**: The media pipeline handles still images only.
 - **Backup encryption**: Exported CSV, XLSX, and ZIP files and the Google Sheet are not encrypted by the app.
-- **Weekly Digest on Android**: Available only in the standalone web app.
 
 Google Sheets and Drive sync is built, but needs your own Google Cloud OAuth client. Enter its ID in **Backup & Restore**, or supply `GOOGLE_WEB_CLIENT_ID` at build time. Offline export needs no setup.

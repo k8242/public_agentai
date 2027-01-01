@@ -4,6 +4,15 @@
 import { LanDataAdapter } from './api/lanAdapter.js';
 import { GoogleSheetsDriveAdapter } from './api/sheetsAdapter.js';
 import {
+  buildMonthGrid,
+  densityDots,
+  formatMonthLabel,
+  groupByDayNewestFirst,
+  shiftMonth,
+  weekContaining,
+  weekdayHeaders,
+} from './ui/calendar.js';
+import {
   BUILTIN_DIGEST_TEMPLATES,
   DEFAULT_SECTION_TAGS,
   DIGEST_PLACEHOLDER_REFERENCE,
@@ -141,6 +150,15 @@ function normalizeTag(raw) {
   };
 }
 
+function formatNoteCount(count) {
+  return count === 1 ? '1 note' : `${count} notes`;
+}
+
+/** Same rule as WeeklySummaryViewModel.escapeInlineTags on the phone. */
+function escapeInlineTags(text) {
+  return text.replace(/(^|[\s([{])([@#+])(?=\S)/gm, '$1\\$2');
+}
+
 class ThreadLogCompanionApp {
   constructor() {
     this.lanAdapter = new LanDataAdapter({
@@ -171,7 +189,7 @@ class ThreadLogCompanionApp {
       tagSearch: '',
 
       // Active navigation & filters
-      mode: 'all', // 'all' | 'todos' | 'tag' | 'archived'
+      mode: 'all', // 'all' | 'todos' | 'weekly' | 'calendar' | 'tag' | 'archived'
       searchQuery: '',
       // All Notes filters
       untaggedOnly: false,
@@ -187,6 +205,16 @@ class ThreadLogCompanionApp {
       tagTodoMode: null, // null (All notes) | 'OPEN' | 'DONE' | 'ALL'
       tagPriority: null,
       tagSort: 'NEWEST',
+
+      // Weekly and Calendar views
+      weekStart: 'MONDAY', // 'MONDAY' | 'SUNDAY', from the phone's settings
+      weeklyDate: getLocalDateKey(Date.now()), // any day in the week on screen
+      weeklyExpandedIds: new Set(),
+      calendarDate: getLocalDateKey(Date.now()),
+      calendarMonth: getLocalDateKey(Date.now()).slice(0, 7),
+      calendarTagId: '',
+      calendarDays: new Map(), // localDate -> counts
+      dateViewStatus: 'ready', // 'loading' | 'ready' | 'error'
 
       // Feed state
       entries: [],
@@ -222,7 +250,7 @@ class ThreadLogCompanionApp {
       pendingConflictDiff: null,
       conflictResolutions: {},
 
-      // Stage 3 Weekly Digest Studio state
+      // Weekly Digest Studio state
       digestDate: getLocalDateKey(Date.now()),
       digestTemplateId: BUILTIN_DIGEST_TEMPLATES[0].id,
       digestTemplateText: BUILTIN_DIGEST_TEMPLATES[0].content,
@@ -240,6 +268,8 @@ class ThreadLogCompanionApp {
     this._sseRefreshTimer = null;
     this._searchTimer = null;
     this._pinCooldownTimer = null;
+    this._dateViewRequest = 0;
+    this._digestRequest = 0;
 
     this.dom = this._bindDom();
     this._initTheme();
@@ -292,6 +322,7 @@ class ThreadLogCompanionApp {
       feedScroll: q('feed-scroll'),
       loadOlderWrap: q('load-older-wrap'),
       loadOlderBtn: q('load-older-btn'),
+      calendarGrid: q('calendar-grid'),
       feedList: q('feed-list'),
       feedEmpty: q('feed-empty'),
       feedEmptyTitle: q('feed-empty-title'),
@@ -378,7 +409,7 @@ class ThreadLogCompanionApp {
       offlineConnectError: q('offline-connect-error'),
       switchToPinBtn: q('switch-to-pin-btn'),
 
-      // Stage 3 Weekly Digest Studio Modal
+      // Weekly Digest Studio Modal
       digestModal: q('digest-modal'),
       digestComputedTitlePill: q('digest-computed-title-pill'),
       digestStatsPill: q('digest-stats-pill'),
@@ -841,28 +872,16 @@ class ThreadLogCompanionApp {
     }
   }
 
-  /* ==================== Stage 3 Weekly Digest Summary Studio ==================== */
+  /* ==================== Weekly Digest Summary Studio ==================== */
 
-  async _openDigestModal() {
-    if (this.connectionMode === 'lan') return;
+  /** @param {string} [date] A day in the week to show. Defaults to the latest week with notes. */
+  async _openDigestModal(date) {
     this._closeMobileSidebar();
-
-    // Default to the week of the most recent entry if current week has no notes
-    const allEntries = (await this.sheetsAdapter.getAllEntries({ includeArchived: false })).filter(
-      (e) => !isSavedDigest(e),
-    );
-    const todayYmd = getLocalDateKey(Date.now());
-    const todayCal = computeWeekCalendarMeta(todayYmd);
-    const hasThisWeek = allEntries.some(
-      (e) => e.localDate >= todayCal.monDate && e.localDate <= todayCal.sunDate,
-    );
-    if (!hasThisWeek && allEntries.length > 0) {
-      const latest = [...allEntries].sort((a, b) => b.createdAtMs - a.createdAtMs)[0];
-      if (latest?.localDate) {
-        this.state.digestDate = latest.localDate;
-      }
-    } else {
-      this.state.digestDate = todayYmd;
+    try {
+      this.state.digestDate = date || (await this._findLatestDigestDate());
+    } catch (err) {
+      this.showToast(err?.message || 'Unable to load notes');
+      return;
     }
 
     this._renderDigestTemplateOptions();
@@ -875,8 +894,20 @@ class ThreadLogCompanionApp {
     this.dom.digestSpendingSelect.value = this.state.digestSpendingMode;
     this._setDigestViewMode(this.state.digestViewMode);
 
-    await this._refreshDigestOutput();
-    this.dom.digestModal.classList.remove('hidden');
+    if (await this._refreshDigestOutput({ reload: true })) {
+      this.dom.digestModal.classList.remove('hidden');
+    }
+  }
+
+  /** Today, or the day of the newest note when this week has none. Saved digests don't count. */
+  async _findLatestDigestDate() {
+    const today = getLocalDateKey(Date.now());
+    const { monDate, sunDate } = computeWeekCalendarMeta(today);
+    const thisWeek = await this.adapter.getEntriesByDate({ from: monDate, to: sunDate });
+    const isNote = (e) => !isSavedDigest(e);
+    if (thisWeek.entries.map(normalizeEntry).some(isNote)) return today;
+    const newest = await this.adapter.getEntries({ mode: 'all', limit: PAGE_LIMIT });
+    return newest.entries.map(normalizeEntry).find(isNote)?.localDate || today;
   }
 
   _getAllDigestTemplates() {
@@ -956,14 +987,26 @@ class ThreadLogCompanionApp {
     this.dom.digestOutputPreview.classList.toggle('hidden', !isPreview);
   }
 
-  async _refreshDigestOutput() {
-    const cal = computeWeekCalendarMeta(this.state.digestDate);
-    const weekEntries = await this.sheetsAdapter.getAllEntries({
-      startDate: cal.monDate,
-      endDate: cal.sunDate,
-      includeArchived: false,
-    });
-    this.state.digestWeekEntries = weekEntries;
+  /**
+   * Redraws the digest. Notes are fetched only for `reload`, so typing in the template stays local.
+   * @returns {Promise<boolean>} false when the week's notes could not be loaded
+   */
+  async _refreshDigestOutput({ reload = false } = {}) {
+    if (reload) {
+      const request = ++this._digestRequest;
+      const cal = computeWeekCalendarMeta(this.state.digestDate);
+      try {
+        const data = await this.adapter.getEntriesByDate({ from: cal.monDate, to: cal.sunDate });
+        if (request !== this._digestRequest) return true;
+        this.state.digestWeekEntries = data.entries.map(normalizeEntry);
+      } catch (err) {
+        if (request !== this._digestRequest) return true;
+        this.state.digestWeekEntries = [];
+        this.showToast(err?.message || 'Unable to load notes');
+        if (this.dom.digestModal.classList.contains('hidden')) return false;
+      }
+    }
+    const weekEntries = this.state.digestWeekEntries;
 
     const { output, calendar, stats } = populateDigestTemplate(
       this.state.digestTemplateText,
@@ -985,6 +1028,7 @@ class ThreadLogCompanionApp {
     this.dom.digestRangeCaption.textContent = `${calendar.dateRange} · Q${calendar.quarter} (${calendar.weekOfQuarter}/${calendar.quarterWeeks})`;
     this.dom.digestOutputRaw.value = output;
     this.dom.digestOutputPreview.innerHTML = this._renderDigestHtmlPreview(output, this.state.digestFormat);
+    return true;
   }
 
   _renderDigestHtmlPreview(text, format) {
@@ -1134,10 +1178,11 @@ class ThreadLogCompanionApp {
     if (!text) return;
     const cal = this.state.digestLastCalendar || computeWeekCalendarMeta(this.state.digestDate);
     try {
-      const digestTagRes = await this.sheetsAdapter.createTag(SAVED_DIGEST_TAG);
-      const yearTagRes = await this.sheetsAdapter.createTag(cal.yearTag);
-      await this.sheetsAdapter.createEntry({
-        bodyRaw: text,
+      const digestTagRes = await this.adapter.createTag(SAVED_DIGEST_TAG);
+      const yearTagRes = await this.adapter.createTag(cal.yearTag);
+      await this.adapter.createEntry({
+        // The phone would tag the saved note with every #tag in the text, so escape them as it does.
+        bodyRaw: this.connectionMode === 'lan' ? escapeInlineTags(text) : text,
         tagIds: [digestTagRes.tag?.id, yearTagRes.tag?.id].filter(Boolean),
         isTask: false,
         isHighlighted: false,
@@ -1174,6 +1219,7 @@ class ThreadLogCompanionApp {
   }
 
   handleUnauthorized() {
+    this.dom.digestModal.classList.add('hidden');
     this._stopSse();
     this._setSseStatus('disconnected');
     this.state.entries = [];
@@ -1319,6 +1365,9 @@ class ThreadLogCompanionApp {
         limit: Math.max(PAGE_LIMIT, this.state.entries.length),
         scrollToBottom: nearBottom && !this._isPrioritySortActive(),
       });
+      if (!this.dom.digestModal.classList.contains('hidden')) {
+        await this._refreshDigestOutput({ reload: true });
+      }
     } catch {
       // Unauthorized is already handled by LanDataAdapter.
     }
@@ -1336,6 +1385,7 @@ class ThreadLogCompanionApp {
     if (data?.tagSortOrder) {
       this.state.tagSortOrder = data.tagSortOrder;
     }
+    this.state.weekStart = data?.weekStart === 'SUNDAY' ? 'SUNDAY' : 'MONDAY';
     this.state.tags = (Array.isArray(data?.tags) ? data.tags : []).map(normalizeTag);
     this.state.recentTags = (Array.isArray(data?.recentTags) ? data.recentTags : []).map(normalizeTag);
     this.state.tagLabels = computeTagDisplayLabels(this.state.tags);
@@ -1346,6 +1396,7 @@ class ThreadLogCompanionApp {
       this.state.activeTagId = null;
       this.state.selectedSubTagId = null;
     }
+    if (!this._getTagById(this.state.calendarTagId)) this.state.calendarTagId = '';
 
     this._renderSidebar();
     this._renderHeaderTitle();
@@ -1400,6 +1451,10 @@ class ThreadLogCompanionApp {
   }
 
   async _loadEntries({ reset = true, limit = PAGE_LIMIT, scrollToBottom = false } = {}) {
+    if (this._isDateView()) {
+      await this._loadDateView();
+      return;
+    }
     if (this.state.isLoadingFeed) return;
     this.state.isLoadingFeed = true;
     const offset = reset ? 0 : this.state.entries.length;
@@ -1408,6 +1463,7 @@ class ThreadLogCompanionApp {
 
     try {
       const data = await this.adapter.getEntries(this._buildEntriesQuery({ offset, limit }));
+      if (this._isDateView()) return; // Weekly or Calendar was opened while this was loading.
       const incoming = (Array.isArray(data?.entries) ? data.entries : []).map(normalizeEntry);
 
       if (reset) {
@@ -1454,6 +1510,208 @@ class ThreadLogCompanionApp {
     }
   }
 
+  /* ==================== Weekly & Calendar Views ==================== */
+
+  _isDateView() {
+    return this.state.mode === 'weekly' || this.state.mode === 'calendar';
+  }
+
+  /**
+   * Loads the week or the day on screen, and the month's counts for Calendar.
+   * @param {{ clear?: boolean }} [opts] `clear` empties the list first, when other days were on screen
+   */
+  async _loadDateView({ clear = false } = {}) {
+    const s = this.state;
+    const request = ++this._dateViewRequest;
+    s.hasMore = false;
+    if (clear) {
+      s.entries = [];
+      s.dateViewStatus = 'loading';
+      this.dom.feedScroll.scrollTop = 0;
+    }
+    this._renderFilterStrip();
+    this._renderFeed();
+
+    const isCalendar = s.mode === 'calendar';
+    const week = weekContaining(s.weeklyDate, s.weekStart);
+    const tagPath = isCalendar ? this._getTagById(s.calendarTagId)?.fullPath : undefined;
+    try {
+      const [data, month] = await Promise.all([
+        this.adapter.getEntriesByDate(
+          isCalendar
+            ? { from: s.calendarDate, to: s.calendarDate, tagPath }
+            : { from: week.start, to: week.end },
+        ),
+        isCalendar ? this.adapter.getCalendarMonth({ month: s.calendarMonth, tagPath }) : null,
+      ]);
+      if (request !== this._dateViewRequest || !this._isDateView()) return;
+      s.entries = data.entries.map(normalizeEntry);
+      if (month) s.calendarDays = new Map(month.days.map((d) => [d.localDate, d]));
+      s.dateViewStatus = 'ready';
+    } catch (err) {
+      if (request !== this._dateViewRequest || !this._isDateView()) return;
+      if (s.dateViewStatus === 'loading') s.dateViewStatus = 'error';
+      if (err?.status !== 401) this.showToast(err?.message || 'Unable to load notes');
+    }
+    this._renderFilterStrip();
+    this._renderFeed();
+  }
+
+  _showWeek(date) {
+    this.state.weeklyDate = date;
+    this.state.weeklyExpandedIds.clear();
+    this.state.selectedIds.clear();
+    this._loadDateView({ clear: true });
+  }
+
+  _showCalendarDay(date) {
+    if (date.slice(0, 7) !== this.state.calendarMonth) this.state.calendarDays = new Map();
+    this.state.calendarDate = date;
+    this.state.calendarMonth = date.slice(0, 7);
+    this.state.selectedIds.clear();
+    this._loadDateView({ clear: true });
+  }
+
+  /** Changes the month on screen and, as on the phone, leaves the selected day alone. */
+  _showCalendarMonth(month) {
+    this.state.calendarMonth = month;
+    this.state.calendarDays = new Map();
+    this._loadDateView();
+  }
+
+  _renderWeeklyStripHtml() {
+    const s = this.state;
+    const week = weekContaining(s.weeklyDate, s.weekStart);
+    const count = s.entries.length;
+    const allExpanded = count > 0 && s.entries.every((e) => s.weeklyExpandedIds.has(e.id));
+    return `
+      <div class="filter-row">
+        <button class="filter-pill" data-week-shift="-7" type="button" aria-label="Previous week">◀</button>
+        <strong class="date-view-label">${escapeHtml(week.label)}</strong>
+        <button class="filter-pill" data-week-shift="7" type="button" aria-label="Next week">▶</button>
+        <button class="filter-pill" data-week-today type="button">This week</button>
+        <input id="weekly-date-input" class="filter-select" type="date" value="${s.weeklyDate}" aria-label="Go to the week of a date">
+        <span class="filter-divider"></span>
+        <button class="filter-pill" data-week-expand type="button" ${count ? '' : 'disabled'}>${allExpanded ? 'Collapse all' : 'Expand all'}</button>
+        <button class="filter-pill" data-week-summary type="button">Summary</button>
+        ${s.dateViewStatus === 'ready' ? `<span class="filter-info-text">${formatNoteCount(count)}</span>` : ''}
+      </div>
+    `;
+  }
+
+  _renderCalendarStripHtml() {
+    const s = this.state;
+    const tagOptions = sortTags(s.tags, 'NAME_ASC')
+      .map(
+        (t) =>
+          `<option value="${escapeHtml(t.id)}" ${s.calendarTagId === t.id ? 'selected' : ''}>#${escapeHtml(t.fullPath)}</option>`,
+      )
+      .join('');
+    return `
+      <div class="filter-row">
+        <button class="filter-pill" data-month-shift="-1" type="button" aria-label="Previous month">◀</button>
+        <strong class="date-view-label">${escapeHtml(formatMonthLabel(s.calendarMonth))}</strong>
+        <button class="filter-pill" data-month-shift="1" type="button" aria-label="Next month">▶</button>
+        <button class="filter-pill" data-calendar-today type="button">Today</button>
+        <span class="filter-divider"></span>
+        <select class="filter-select" id="calendar-tag-filter" aria-label="Filter calendar by tag">
+          <option value="">All tags</option>
+          ${tagOptions}
+        </select>
+      </div>
+    `;
+  }
+
+  _renderCalendarGrid() {
+    const s = this.state;
+    const isCalendar = s.mode === 'calendar';
+    this.dom.calendarGrid.classList.toggle('hidden', !isCalendar);
+    if (!isCalendar) return;
+
+    const today = getLocalDateKey(Date.now());
+    const focusedDate = document.activeElement?.dataset?.calendarDate;
+    const headers = weekdayHeaders(s.weekStart).map((h) => `<span class="calendar-weekday">${h}</span>`);
+    const cells = buildMonthGrid(s.calendarMonth, s.weekStart).map((date) => {
+      if (!date) return '<span></span>';
+      const counts = s.calendarDays.get(date);
+      const entryCount = counts?.entryCount ?? 0;
+      const openTodos = counts?.openTodoCount ?? 0;
+      const label = [
+        formatDateHeading(date),
+        formatNoteCount(entryCount),
+        openTodos ? `${openTodos} open TODO${openTodos === 1 ? '' : 's'}` : '',
+      ]
+        .filter(Boolean)
+        .join(', ');
+      const selected = date === s.calendarDate;
+      return `
+        <button class="calendar-day ${selected ? 'selected' : ''} ${date === today ? 'today' : ''}"
+          data-calendar-date="${date}" type="button" aria-pressed="${selected}" aria-label="${escapeHtml(label)}" title="${escapeHtml(label)}">
+          <span class="calendar-day-number">${Number(date.slice(8))}</span>
+          <span class="calendar-dots">${openTodos ? '<i class="todo"></i>' : ''}${'<i></i>'.repeat(densityDots(entryCount))}</span>
+        </button>
+      `;
+    });
+    this.dom.calendarGrid.innerHTML = [...headers, ...cells].join('');
+    if (focusedDate) {
+      this.dom.calendarGrid.querySelector(`[data-calendar-date="${focusedDate}"]`)?.focus();
+    }
+  }
+
+  _renderWeeklyFeedHtml() {
+    return groupByDayNewestFirst([...this.state.entries])
+      .map(
+        (day) => `
+          <section class="week-day">
+            <h2 class="week-day-heading">${escapeHtml(formatDateHeading(day.date))} <span>${formatNoteCount(day.entries.length)}</span></h2>
+            ${day.entries.map((entry) => this._renderWeeklyRowHtml(entry)).join('')}
+          </section>
+        `,
+      )
+      .join('');
+  }
+
+  _renderWeeklyRowHtml(entry) {
+    const s = this.state;
+    const expanded = s.weeklyExpandedIds.has(entry.id);
+    const marks = [
+      entry.taskStatus === 'TODO' ? '☐' : entry.taskStatus === 'DONE' ? '☑' : '',
+      entry.isHighlighted ? '★' : '',
+      entry.attachments.length ? '🖼' : '',
+      entry.bookmarks.length ? '🔗' : '',
+    ].filter(Boolean);
+    const preview = entry.bodyPlain.replace(/\s+/g, ' ').trim().slice(0, 140) || '(Attachment)';
+    return `
+      <button class="week-row priority-${escapeHtml(entry.taskPriority)}" data-week-entry="${escapeHtml(entry.id)}" type="button" aria-expanded="${expanded}">
+        <span class="week-row-time">${escapeHtml(formatTimestamp(entry.createdAtMs, entry.zoneId))}</span>
+        ${marks.length ? `<span class="week-row-marks">${marks.join(' ')}</span>` : ''}
+        <span class="week-row-preview">${escapeHtml(preview)}</span>
+        <span aria-hidden="true">${expanded ? '▾' : '▸'}</span>
+      </button>
+      ${expanded ? this._renderEntryRowHtml(entry) : ''}
+    `;
+  }
+
+  _renderDateViewEmpty() {
+    const s = this.state;
+    const texts = {
+      loading: ['Loading…', ''],
+      error: ['Unable to load notes', 'Check the connection to your phone, then try again.'],
+      ready:
+        s.mode === 'weekly'
+          ? ['No notes this week', 'Use the arrows to look at another week.']
+          : [s.calendarTagId ? 'No matching notes on this day' : 'No notes on this day', 'Days with notes have dots.'],
+    };
+    [this.dom.feedEmptyTitle.textContent, this.dom.feedEmptySubtitle.textContent] = texts[s.dateViewStatus];
+  }
+
+  /** Weekly and Calendar show the composer only to edit or reply, as new notes go to today. */
+  _updateComposerVisibility() {
+    const s = this.state;
+    const unused = this._isDateView() && !s.composerEditEntry && !s.composerReplyTo;
+    this.dom.composerBar.classList.toggle('hidden', unused || s.selectedIds.size > 0);
+  }
+
   /* ==================== Navigation & Context Defaults ==================== */
 
   _getTagById(id) {
@@ -1493,8 +1751,18 @@ class ThreadLogCompanionApp {
     this.clearSelection();
     this._closeMobileSidebar();
     this._syncComposerDefaultsToActiveView();
+    this._updateComposerVisibility();
     this._renderSidebar();
     this._renderHeaderTitle();
+    if (this._isDateView()) {
+      // Search covers all notes, so it doesn't carry over to a week or a day.
+      clearTimeout(this._searchTimer);
+      this.state.searchQuery = '';
+      this.dom.globalSearchInput.value = '';
+      this.dom.globalSearchClear.classList.add('hidden');
+      await this._loadDateView({ clear: true });
+      return;
+    }
     await this._loadEntries({ reset: true, scrollToBottom: true });
   }
 
@@ -1532,6 +1800,10 @@ class ThreadLogCompanionApp {
       this.dom.viewTitle.textContent = 'All Notes';
     } else if (s.mode === 'todos') {
       this.dom.viewTitle.textContent = 'TODOs';
+    } else if (s.mode === 'weekly') {
+      this.dom.viewTitle.textContent = 'Weekly';
+    } else if (s.mode === 'calendar') {
+      this.dom.viewTitle.textContent = 'Calendar';
     } else if (s.mode === 'archived') {
       this.dom.viewTitle.textContent = 'Archived';
     } else if (s.mode === 'tag') {
@@ -1546,7 +1818,7 @@ class ThreadLogCompanionApp {
     this.dom.normalHeader.classList.toggle('hidden', active);
     this.dom.selectionHeader.classList.toggle('hidden', !active);
     this.dom.batchActionBar.classList.toggle('hidden', !active);
-    this.dom.composerBar.classList.toggle('hidden', active);
+    this._updateComposerVisibility();
     this.dom.feedList.classList.toggle('selection-active', active);
 
     if (active) {
@@ -1619,6 +1891,16 @@ class ThreadLogCompanionApp {
   _renderFilterStrip() {
     const s = this.state;
     const strip = this.dom.filterStrip;
+
+    if (s.mode === 'weekly') {
+      strip.innerHTML = this._renderWeeklyStripHtml();
+      return;
+    }
+
+    if (s.mode === 'calendar') {
+      strip.innerHTML = this._renderCalendarStripHtml();
+      return;
+    }
 
     if (s.mode === 'all') {
       strip.innerHTML = `
@@ -1756,11 +2038,14 @@ class ThreadLogCompanionApp {
     const displayEntries = this._getDisplayEntries();
 
     this.dom.loadOlderWrap.classList.toggle('hidden', !s.hasMore);
+    this._renderCalendarGrid();
 
     if (displayEntries.length === 0) {
       this.dom.feedList.innerHTML = '';
       this.dom.feedEmpty.classList.remove('hidden');
-      if (s.searchQuery.trim()) {
+      if (this._isDateView()) {
+        this._renderDateViewEmpty();
+      } else if (s.searchQuery.trim()) {
         this.dom.feedEmptyTitle.textContent = 'No matching notes';
         this.dom.feedEmptySubtitle.textContent = `Nothing matched "${s.searchQuery.trim()}".`;
       } else if (s.mode === 'todos') {
@@ -1777,6 +2062,11 @@ class ThreadLogCompanionApp {
     }
 
     this.dom.feedEmpty.classList.add('hidden');
+    if (s.mode === 'weekly') {
+      this.dom.feedList.innerHTML = this._renderWeeklyFeedHtml();
+      this._renderSelectionChrome();
+      return;
+    }
     const showDateDividers = !this._isPrioritySortActive();
     let lastDateKey = '';
     const htmlParts = [];
@@ -2013,6 +2303,7 @@ class ThreadLogCompanionApp {
 
   _renderComposerMeta() {
     const s = this.state;
+    this._updateComposerVisibility();
 
     // Reply / Edit banner
     if (s.composerEditEntry) {
@@ -2574,6 +2865,10 @@ class ThreadLogCompanionApp {
       if (this._searchTimer) clearTimeout(this._searchTimer);
       this._searchTimer = setTimeout(() => {
         this.state.searchQuery = val;
+        if (this._isDateView()) {
+          if (val.trim()) this.navigateToMode('all');
+          return;
+        }
         this._loadEntries({ reset: true, scrollToBottom: false });
       }, 240);
     });
@@ -2692,7 +2987,30 @@ class ThreadLogCompanionApp {
       } else if ('tagPriority' in btn.dataset) {
         this.state.tagPriority = btn.dataset.tagPriority || null;
         this._loadEntries({ reset: true, scrollToBottom: true });
+      } else if (btn.dataset.weekShift) {
+        this._showWeek(shiftDateYmd(this.state.weeklyDate, Number(btn.dataset.weekShift)));
+      } else if ('weekToday' in btn.dataset) {
+        this._showWeek(getLocalDateKey(Date.now()));
+      } else if ('weekExpand' in btn.dataset) {
+        const ids = this.state.entries.map((entry) => entry.id);
+        const allExpanded = ids.every((id) => this.state.weeklyExpandedIds.has(id));
+        this.state.weeklyExpandedIds = new Set(allExpanded ? [] : ids);
+        this._renderFilterStrip();
+        this._renderFeed();
+      } else if ('weekSummary' in btn.dataset) {
+        // Summaries run Monday to Sunday. Like the phone, open the one holding the newest note here.
+        const newestFirst = groupByDayNewestFirst([...this.state.entries]);
+        this._openDigestModal(newestFirst[0]?.date || this.state.weeklyDate);
+      } else if (btn.dataset.monthShift) {
+        this._showCalendarMonth(shiftMonth(this.state.calendarMonth, Number(btn.dataset.monthShift)));
+      } else if ('calendarToday' in btn.dataset) {
+        this._showCalendarDay(getLocalDateKey(Date.now()));
       }
+    });
+
+    d.calendarGrid.addEventListener('click', (e) => {
+      const day = e.target.closest('[data-calendar-date]');
+      if (day) this._showCalendarDay(day.dataset.calendarDate);
     });
 
     d.filterStrip.addEventListener('change', (e) => {
@@ -2706,6 +3024,13 @@ class ThreadLogCompanionApp {
       } else if (e.target.id === 'tag-sort-select-feed') {
         this.state.tagSort = e.target.value;
         this._loadEntries({ reset: true, scrollToBottom: true });
+      } else if (e.target.id === 'weekly-date-input' && e.target.value) {
+        this._showWeek(e.target.value);
+      } else if (e.target.id === 'calendar-tag-filter') {
+        this.state.calendarTagId = e.target.value;
+        this.state.calendarDays = new Map();
+        this.state.selectedIds.clear();
+        this._loadDateView({ clear: true });
       }
     });
 
@@ -2716,6 +3041,17 @@ class ThreadLogCompanionApp {
 
     // Feed delegated interactions
     d.feedList.addEventListener('click', (e) => {
+      // Weekly row expands to the full note
+      const weekRow = e.target.closest('[data-week-entry]');
+      if (weekRow) {
+        const id = weekRow.dataset.weekEntry;
+        if (!this.state.weeklyExpandedIds.delete(id)) this.state.weeklyExpandedIds.add(id);
+        this._renderFilterStrip();
+        this._renderFeed();
+        d.feedList.querySelector(`[data-week-entry="${CSS.escape(id)}"]`)?.focus();
+        return;
+      }
+
       // Checkbox toggle
       const checkbox = e.target.closest('[data-select-entry]');
       if (checkbox) {
@@ -3058,7 +3394,7 @@ class ThreadLogCompanionApp {
     });
     d.tagPickerApplyBtn.addEventListener('click', () => this._applyTagPicker());
 
-    // Stage 3 Header & Sidebar tools
+    // Header & Sidebar tools
     d.digestOpenBtn?.addEventListener('click', () => this._openDigestModal());
     d.sidebarDigestBtn?.addEventListener('click', () => this._openDigestModal());
     d.cloudSyncNowBtn?.addEventListener('click', () => this._handleManualCloudSync());
@@ -3137,26 +3473,26 @@ class ThreadLogCompanionApp {
     });
     d.conflictApplyBtn?.addEventListener('click', () => this._applyConflictResolutions());
 
-    // Stage 3 Weekly Digest Summary Studio
+    // Weekly Digest Summary Studio
     d.digestPrevWeekBtn?.addEventListener('click', () => {
       this.state.digestDate = shiftDateYmd(this.state.digestDate, -7);
       d.digestDateInput.value = this.state.digestDate;
-      this._refreshDigestOutput();
+      this._refreshDigestOutput({ reload: true });
     });
     d.digestNextWeekBtn?.addEventListener('click', () => {
       this.state.digestDate = shiftDateYmd(this.state.digestDate, 7);
       d.digestDateInput.value = this.state.digestDate;
-      this._refreshDigestOutput();
+      this._refreshDigestOutput({ reload: true });
     });
     d.digestThisWeekBtn?.addEventListener('click', () => {
       this.state.digestDate = getLocalDateKey(Date.now());
       d.digestDateInput.value = this.state.digestDate;
-      this._refreshDigestOutput();
+      this._refreshDigestOutput({ reload: true });
     });
     d.digestDateInput?.addEventListener('change', () => {
       if (d.digestDateInput.value) {
         this.state.digestDate = d.digestDateInput.value;
-        this._refreshDigestOutput();
+        this._refreshDigestOutput({ reload: true });
       }
     });
     d.digestTemplateSelect?.addEventListener('change', () => {

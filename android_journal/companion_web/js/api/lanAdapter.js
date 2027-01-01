@@ -344,6 +344,20 @@ export class LanDataAdapter extends DataAdapter {
     return this._request(qs ? `/api/entries?${qs}` : '/api/entries', { method: 'GET' });
   }
 
+  /** @param {{ from: string, to: string, tagPath?: string }} params */
+  async getEntriesByDate({ from, to, tagPath }) {
+    const search = new URLSearchParams({ from, to });
+    if (tagPath) search.set('tagPath', tagPath);
+    return this._request(`/api/entries/by-date?${search}`, { method: 'GET' });
+  }
+
+  /** @param {{ month: string, tagPath?: string }} params */
+  async getCalendarMonth({ month, tagPath }) {
+    const search = new URLSearchParams({ month });
+    if (tagPath) search.set('tagPath', tagPath);
+    return this._request(`/api/calendar?${search}`, { method: 'GET' });
+  }
+
   /**
    * @param {import('./dataAdapter.js').CreateEntryPayload} payload
    * @returns {Promise<{ entry: Object }>}

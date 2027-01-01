@@ -7,7 +7,7 @@
  * `/api/*` (Stage 1 LAN) and all external Google OAuth/Sheets/Drive API calls.
  */
 
-const CACHE_NAME = 'threadlog-web-shell-v4';
+const CACHE_NAME = 'threadlog-web-shell-v5';
 const SHELL_ASSETS = [
   './',
   './index.html',
@@ -22,6 +22,7 @@ const SHELL_ASSETS = [
   './js/api/sheetsAdapter.js',
   './js/ui/format.js',
   './js/ui/digest.js',
+  './js/ui/calendar.js',
 ];
 
 self.addEventListener('install', (event) => {

@@ -65,6 +65,7 @@ export class AdapterError extends Error {
 /**
  * @typedef {Object} TagsResponse
  * @property {'RECENT'|'NAME_ASC'|'MOST_USED'|'COLOR'} tagSortOrder
+ * @property {'MONDAY'|'SUNDAY'} [weekStart] The phone's setting; Monday when absent
  * @property {OverviewCounts} overview
  * @property {TagRecord[]} tags
  * @property {TagRecord[]} recentTags
@@ -178,6 +179,26 @@ export class DataAdapter {
   async getEntries(params = {}) {
     void params;
     throw new Error('DataAdapter.getEntries() not implemented');
+  }
+
+  /**
+   * Every unarchived entry from `from` to `to`, both included, as `YYYY-MM-DD` dates.
+   * @param {{ from: string, to: string, tagPath?: string }} params
+   * @returns {Promise<{ entries: Object[] }>}
+   */
+  async getEntriesByDate(params) {
+    void params;
+    throw new Error('DataAdapter.getEntriesByDate() not implemented');
+  }
+
+  /**
+   * Counts for each day of a `YYYY-MM` month that has unarchived entries.
+   * @param {{ month: string, tagPath?: string }} params
+   * @returns {Promise<{ days: Array<{ localDate: string, entryCount: number, openTodoCount: number, completedTodoCount: number }> }>}
+   */
+  async getCalendarMonth(params) {
+    void params;
+    throw new Error('DataAdapter.getCalendarMonth() not implemented');
   }
 
   /**

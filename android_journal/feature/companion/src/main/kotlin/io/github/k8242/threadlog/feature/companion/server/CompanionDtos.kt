@@ -85,6 +85,7 @@ data class CompanionTagSummaryDto(
 @Serializable
 data class TagsResponseDto(
     val tagSortOrder: String,
+    val weekStart: String,
     val overview: DrawerOverviewDto,
     val tags: List<CompanionTagSummaryDto>,
     val recentTags: List<CompanionTagDto>,
@@ -165,6 +166,24 @@ data class EntriesResponseDto(
     val entries: List<CompanionEntryDto>,
     val hasMore: Boolean,
     val todoCounts: TodoCountsDto,
+)
+
+@Serializable
+data class EntriesByDateResponseDto(
+    val entries: List<CompanionEntryDto>,
+)
+
+@Serializable
+data class CalendarDayDto(
+    val localDate: String,
+    val entryCount: Int,
+    val openTodoCount: Int,
+    val completedTodoCount: Int,
+)
+
+@Serializable
+data class CalendarMonthResponseDto(
+    val days: List<CalendarDayDto>,
 )
 
 @Serializable

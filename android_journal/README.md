@@ -77,7 +77,8 @@ The zero-build ES2022 web client in [`companion_web/`](companion_web/) powers bo
 - **Google Sheets & Drive Cloud Sync**: Uses browser Google Identity Services (`drive.file` scope) with your **same Google Cloud Project's Web OAuth Client ID**, auto-discovers `ThreadLog Backup` & `ThreadLog_Media/`, and performs pull-before-push 3-way conflict detection (`Keep Web` / `Keep Sheet` / `Keep Both`).
 - **Authorized JavaScript Origins**: In Google Cloud Console → **Credentials** → your Web OAuth Client ID, add the origin where you host the web app (for example `https://k8242.github.io` and/or `http://localhost:8080`). Note that `file://` URLs are blocked by Google OAuth.
 - **Offline / Local Workspace Mode**: Works with zero cloud setup via browser IndexedDB and full `.zip` (JSON + Media), `.xlsx`, `.csv`, and `.json` import/export (plus a 1-click Sample Week demo).
-- **Weekly Digest Summary Studio** *(Stage 3 Web App)*: Populates customizable Markdown or TiddlyWiki (`.tid`) templates for any Mon–Sun week with automatic title formatting (`Week of YYYY-MM-DD (weekOfYear: weekOfQuarter/13)`), daily Topics, Chats/Shares, Reading/Media & bookmarks, Wins, TIL, Spending total + per-day breakdown, emoji tracker counts (`☕x4 🍷 🍶`), and threaded daily logs.
+- **Weekly & Calendar**: Browse one week at a time, or a month with note counts and a tag filter.
+- **Weekly Digest Summary Studio**: Populates customizable Markdown or TiddlyWiki (`.tid`) templates for any Mon–Sun week with automatic title formatting (`Week of YYYY-MM-DD (weekOfYear: weekOfQuarter/13)`), daily Topics, Chats/Shares, Reading/Media & bookmarks, Wins, TIL, Spending total + per-day breakdown, emoji tracker counts (`☕x4 🍷 🍶`), and threaded daily logs.
 
 Run locally and test from the repo root:
 
