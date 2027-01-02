@@ -55,7 +55,8 @@
 ### 2.1 Chat-Stream Timeline
 - **Reverse-Anchored Paging**: The feed anchors at the newest entry at the bottom, matching messaging behavior (`LazyColumn(reverseLayout = true)`).
 - **4-Tier Hierarchical Dividers**: Grouped chronologically by Year, Month, ISO Week, and Calendar Day.
-- **Floating Sticky Period Pill**: Floats at the top during scroll to provide immediate temporal orientation.
+- **Floating Sticky Period Pill**: Floats at the top during scroll and shows the day and week of the topmost note, such as `2027 Jan 02 Sat • Week 53: Dec 28 - Jan 3`.
+- **Day Start**: A new day starts at 3 AM by default, so a note written at 1 AM appears under the previous day everywhere: dividers, Weekly, Calendar, Weekly Summary and search. Its timestamp stays the real one. **Settings → New day starts at** offers midnight to 6 AM and moves existing notes when changed. The Wi-Fi companion follows the phone. The standalone web app has its own copy of the setting in the sidebar, and the MCP server reads `THREADLOG_DAY_START_HOUR`. The setting is not synced or backed up.
 - **Monospace Hex-Ordinal Timestamps**: Positioned at the top-left of each message bubble with 0-based chronological hex counter (`0x0`, `0x1`, ..., `0xF`, `0x10`) that resets each local calendar day.
 - **Swipe-to-Quote & Clickable Reply Bar**: Swiping a bubble right initiates a reply quote. Clicking the reply bar on a quoted message instantly scrolls the feed to the parent note (switching filters automatically if needed).
 - **Soft-Delete & Undo**: Deleting a note marks it with a tombstone (`deletedAtMs`), immediately removing it from view while surfacing an Undo snackbar.
@@ -95,7 +96,7 @@
 ### 2.6 Navigation & Alternative Views
 - **Hidable Left Drawer (`ThreadLogDrawer`)**: Replaces clunky bottom bars. Contains search, topic/tag tree summaries with unread count badges, auto-tag review access, and a quick theme switcher (7 color schemes).
 - **Compact Weekly View (`CompactWeeklyScreen`)**: Renders a 1-line 140-character summary per note with ellipses and 1-tap inline expansion. Shows TODO indicators, priority trims, and highlight fills.
-- **Weekly Summary (`WeeklySummaryScreen`)**: Opened with **Summary** next to a week in the Weekly view. Collects that Monday-to-Sunday week's topics, chats, reading, wins, TIL, open TODOs, spending and daily log from tags, TODO status, links, `$` amounts and reactions. Topics of thought lists only highlighted notes, since the daily log already has every note. Offers the web Weekly Digest's three built-in layouts (Journal, Compact, TiddlyWiki) with copy, share, and save as a `#digest/weekly` note. Custom templates and tag rules are web-only.
+- **Weekly Summary (`WeeklySummaryScreen`)**: Opened with **Summary** next to a week in the Weekly view. Collects that Monday-to-Sunday week's topics, chats, reading, wins, TIL, open TODOs, spending and daily log from tags, TODO status, links, `$` amounts and reactions. Topics of thought lists only highlighted notes, since the daily log already has every note. Offers the web Weekly Digest's three built-in layouts (Journal, Compact, TiddlyWiki), with days listed Monday to Sunday, and copy, share, and save as a `#digest/weekly` note. Custom templates and tag rules are web-only.
 - **Monthly Calendar View (`CalendarScreen`)**: Displays a monthly grid with density dots for note activity, distinct orange dots for open tasks, and an interactive day inspector.
 - **Two-Tier Hybrid Search (`SearchScreen`)**:
   - **Tier A (<= 5 weeks)**: Powers an in-feed stepper jumping directly to the message bubble in the main chat.
@@ -254,7 +255,7 @@ An interactive, filterable glossary web application is bundled at [`system_gloss
 | **Formatting** | `+project` | `:core:parser` | Dedicated trigger for `projects/*` hierarchy; arithmetic like `2+2` is ignored. |
 | **Formatting** | `\@`, `\#`, `\+` | `:core:parser` | Backslash escaping allowing literal usage of symbols without tag creation. |
 | **Formatting** | Yellow Highlight | `:core:model` | Warm soft yellow tint (`#FFF8D6` / `#3D3518`) preserving note's original `updatedAtMs`. |
-| **Formatting** | Hex Ordinal | `:feature:chat` | Chronological per-day 0-based hex counter (`0x0`, `0x1`...) reset each midnight. |
+| **Formatting** | Hex Ordinal | `:feature:chat` | Chronological per-day 0-based hex counter (`0x0`, `0x1`...) reset when a new day starts (3 AM by default). |
 | **Feature** | Chat Feed | `:feature:chat` | Reverse-anchored Paging 3 timeline with 4-tier dividers and floating period pill. |
 | **Feature** | Task / TODO | `:core:model` | `NONE`, `TODO`, `DONE` task states with 1-tap inline checkbox and strikethrough styling. |
 | **Feature** | Task Priority | `:core:model` | `HIGH` (orange), `MEDIUM` (dark blue), `LOW` (light blue), `NONE` with color trim & sorting. |

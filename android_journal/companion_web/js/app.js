@@ -17,19 +17,23 @@ import {
   shiftDateYmd,
 } from './ui/digest.js';
 import {
+  DEFAULT_DAY_START_HOUR,
   TAG_COLOR_PRESETS,
   computeTagDisplayLabels,
   escapeHtml,
   formatDateHeading,
   formatSelectedEntriesForCopy,
   formatTimestamp,
+  getDayStartHour,
   getLocalDateKey,
   renderFormattedBody,
   resolveTagColors,
+  setDayStartHour,
   sortTags,
 } from './ui/format.js';
 
 const THEME_STORAGE_KEY = 'threadlog_theme';
+const DAY_START_STORAGE_KEY = 'threadlog_day_start_hour';
 const QUICK_REACTIONS = ['👍', '❤️', '🔥', '💡', '✅', '👀'];
 const PAGE_LIMIT = 50;
 const DIGEST_QUICK_TOKENS = [
@@ -156,6 +160,7 @@ class ThreadLogCompanionApp {
 
     this.state = {
       isDark: false,
+      ownDayStartHour: DEFAULT_DAY_START_HOUR, // standalone web app only
       serverInfo: null,
       sseStatus: 'disconnected',
       overview: {
@@ -227,7 +232,7 @@ class ThreadLogCompanionApp {
       digestTemplateId: BUILTIN_DIGEST_TEMPLATES[0].id,
       digestTemplateText: BUILTIN_DIGEST_TEMPLATES[0].content,
       digestFormat: BUILTIN_DIGEST_TEMPLATES[0].format,
-      digestOrder: 'desc',
+      digestOrder: 'asc',
       digestSpendingMode: 'auto',
       digestViewMode: 'raw', // 'raw' | 'preview'
       digestLastOutput: '',
@@ -243,6 +248,7 @@ class ThreadLogCompanionApp {
 
     this.dom = this._bindDom();
     this._initTheme();
+    this._initDayStart();
     this._attachListeners();
     this._registerServiceWorker();
     this._bootstrap();
@@ -280,6 +286,7 @@ class ThreadLogCompanionApp {
       navCountTodos: q('nav-count-todos'),
       navCountArchived: q('nav-count-archived'),
       sidebarDigestBtn: q('sidebar-digest-btn'),
+      dayStartSelect: q('day-start-select'),
       sidebarOpenSheetLink: q('sidebar-open-sheet-link'),
       toggleNewTagBtn: q('toggle-new-tag-btn'),
       newTagForm: q('new-tag-form'),
@@ -428,6 +435,30 @@ class ThreadLogCompanionApp {
 
       toastContainer: q('toast-container'),
     };
+  }
+
+  /* ==================== Day Start ==================== */
+
+  /** The standalone web app keeps its own setting. Over Wi-Fi the phone's setting applies instead. */
+  _initDayStart() {
+    try {
+      setDayStartHour(localStorage.getItem(DAY_START_STORAGE_KEY));
+    } catch {
+      setDayStartHour(null);
+    }
+    this.state.ownDayStartHour = getDayStartHour();
+    this.dom.dayStartSelect.value = String(getDayStartHour());
+  }
+
+  async _changeDayStart(hour) {
+    setDayStartHour(hour);
+    this.state.ownDayStartHour = getDayStartHour();
+    try {
+      localStorage.setItem(DAY_START_STORAGE_KEY, String(getDayStartHour()));
+    } catch {
+      // Ignore storage error.
+    }
+    await this._refreshSilent();
   }
 
   /* ==================== Theme ==================== */
@@ -1336,6 +1367,7 @@ class ThreadLogCompanionApp {
     if (data?.tagSortOrder) {
       this.state.tagSortOrder = data.tagSortOrder;
     }
+    setDayStartHour(this.connectionMode === 'lan' ? data?.dayStartHour : this.state.ownDayStartHour);
     this.state.tags = (Array.isArray(data?.tags) ? data.tags : []).map(normalizeTag);
     this.state.recentTags = (Array.isArray(data?.recentTags) ? data.recentTags : []).map(normalizeTag);
     this.state.tagLabels = computeTagDisplayLabels(this.state.tags);
@@ -3061,6 +3093,7 @@ class ThreadLogCompanionApp {
     // Stage 3 Header & Sidebar tools
     d.digestOpenBtn?.addEventListener('click', () => this._openDigestModal());
     d.sidebarDigestBtn?.addEventListener('click', () => this._openDigestModal());
+    d.dayStartSelect.addEventListener('change', () => this._changeDayStart(d.dayStartSelect.value));
     d.cloudSyncNowBtn?.addEventListener('click', () => this._handleManualCloudSync());
     d.backupToolsBtn?.addEventListener('click', () => d.backupModal?.classList.remove('hidden'));
     d.sseStatusPill?.addEventListener('click', () => {

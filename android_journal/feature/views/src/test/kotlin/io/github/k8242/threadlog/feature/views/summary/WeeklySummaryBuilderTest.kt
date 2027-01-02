@@ -90,7 +90,7 @@ class WeeklySummaryBuilderTest {
         )
 
         val topics = summary.text.substringAfter("**Topics of thought:**").substringBefore("**Chats")
-        assertThat(topics).contains("- tue\n  - Big idea\n- mon")
+        assertThat(topics).contains("- tue\n  - Big idea\n- wed")
         assertThat(topics).doesNotContain("Tagged thought")
         assertThat(summary.text.substringAfter("**Tue 11/24:**")).contains("- Tagged thought")
     }

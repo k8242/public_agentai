@@ -61,6 +61,7 @@ class SettingsAndBackupGatewayTest {
         val initial = repo1.getSettings()
         assertThat(initial.deviceId).isNotEmpty()
         assertThat(initial.weekStart).isEqualTo(WeekStart.MONDAY)
+        assertThat(initial.dayStartHour).isEqualTo(3)
         assertThat(initial.offlineOnlyLinks).isFalse()
         assertThat(initial.showHiddenAutoTagsInChat).isFalse()
         assertThat(initial.scheduledBackupCadence).isEqualTo(BackupCadence.SMART)
@@ -77,6 +78,9 @@ class SettingsAndBackupGatewayTest {
 
             repo1.setWeekStart(WeekStart.SUNDAY)
             assertThat(awaitItem().weekStart).isEqualTo(WeekStart.SUNDAY)
+
+            repo1.setDayStartHour(0)
+            assertThat(awaitItem().dayStartHour).isEqualTo(0)
 
             repo1.setOfflineOnlyLinks(true)
             assertThat(awaitItem().offlineOnlyLinks).isTrue()

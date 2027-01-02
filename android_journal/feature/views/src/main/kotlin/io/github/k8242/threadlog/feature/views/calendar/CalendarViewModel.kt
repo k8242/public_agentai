@@ -6,6 +6,7 @@ package io.github.k8242.threadlog.feature.views.calendar
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import io.github.k8242.threadlog.core.model.CalendarDayCount
+import io.github.k8242.threadlog.core.model.DayStart
 import io.github.k8242.threadlog.core.model.EntryWithDetails
 import io.github.k8242.threadlog.core.model.WeekStart
 import io.github.k8242.threadlog.core.model.contract.DateWeekCalculator
@@ -18,6 +19,7 @@ import io.github.k8242.threadlog.feature.views.common.formatMonthLabel
 import dagger.hilt.android.lifecycle.HiltViewModel
 import java.time.LocalDate
 import java.time.YearMonth
+import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import javax.inject.Inject
@@ -27,11 +29,13 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 
 /**
  * ViewModel for the Monthly Calendar View.
@@ -48,7 +52,7 @@ class CalendarViewModel private constructor(
     private val settingsRepository: SettingsRepository,
     private val dateWeekCalculator: DateWeekCalculator,
     private val leafDisambiguator: LeafDisambiguator,
-    private val todayProvider: () -> LocalDate,
+    private val todayProvider: (dayStartHour: Int) -> LocalDate,
 ) : ViewModel() {
 
     @Inject
@@ -64,7 +68,7 @@ class CalendarViewModel private constructor(
         settingsRepository = settingsRepository,
         dateWeekCalculator = dateWeekCalculator,
         leafDisambiguator = leafDisambiguator,
-        todayProvider = { LocalDate.now() },
+        todayProvider = ::currentJournalDate,
     )
 
     private data class CalendarSelection(
@@ -78,7 +82,8 @@ class CalendarViewModel private constructor(
         val isLoading: Boolean = true,
     )
 
-    private val initialToday: LocalDate = todayProvider()
+    private var dayStartHour: Int = DayStart.DEFAULT_HOUR
+    private val initialToday: LocalDate = todayProvider(dayStartHour)
     private val displayedMonthFlow = MutableStateFlow(YearMonth.from(initialToday))
     private val selectedDateFlow = MutableStateFlow(
         initialToday.format(DateTimeFormatter.ISO_LOCAL_DATE),
@@ -134,7 +139,7 @@ class CalendarViewModel private constructor(
         dayCountsFlow,
         selectedDayEntriesFlow,
     ) { selection, settings, allTags, dayCountsByDate, dayEntriesState ->
-        val today = todayProvider()
+        val today = todayProvider(settings.dayStartHour)
         val weekStart = settings.weekStart
         val tagDisplayLabels = leafDisambiguator.computeDisplayLabels(allTags)
         val cells = CalendarGridBuilder.buildMonthGrid(
@@ -178,6 +183,20 @@ class CalendarViewModel private constructor(
         initialValue = buildInitialState(initialToday),
     )
 
+    init {
+        viewModelScope.launch {
+            settingsRepository.settings
+                .map { it.dayStartHour }
+                .distinctUntilChanged()
+                .collect { hour ->
+                    // While today is selected, keep it selected if the new hour changes which day today is.
+                    val wasOnToday = selectedDateFlow.value == todayProvider(dayStartHour).toString()
+                    dayStartHour = hour
+                    if (wasOnToday && selectedDateFlow.value != todayProvider(hour).toString()) jumpToToday()
+                }
+        }
+    }
+
     fun previousMonth() {
         displayedMonthFlow.update { it.minusMonths(1) }
     }
@@ -187,7 +206,7 @@ class CalendarViewModel private constructor(
     }
 
     fun jumpToToday() {
-        val today = todayProvider()
+        val today = todayProvider(dayStartHour)
         displayedMonthFlow.value = YearMonth.from(today)
         selectedDateFlow.value = today.format(DateTimeFormatter.ISO_LOCAL_DATE)
     }
@@ -231,6 +250,9 @@ class CalendarViewModel private constructor(
     }
 
     internal companion object {
+        private fun currentJournalDate(dayStartHour: Int): LocalDate =
+            DayStart.journalDate(System.currentTimeMillis(), ZoneId.systemDefault(), dayStartHour)
+
         private val YEAR_MONTH_FORMATTER: DateTimeFormatter =
             DateTimeFormatter.ofPattern("yyyy-MM", Locale.US)
 
@@ -240,7 +262,7 @@ class CalendarViewModel private constructor(
             settingsRepository: SettingsRepository,
             dateWeekCalculator: DateWeekCalculator,
             leafDisambiguator: LeafDisambiguator,
-            todayProvider: () -> LocalDate = { LocalDate.now() },
+            todayProvider: (dayStartHour: Int) -> LocalDate = ::currentJournalDate,
         ): CalendarViewModel = CalendarViewModel(
             entryRepository = entryRepository,
             tagRepository = tagRepository,

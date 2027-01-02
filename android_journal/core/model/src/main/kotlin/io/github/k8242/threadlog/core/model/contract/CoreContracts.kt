@@ -20,8 +20,19 @@ interface LeafDisambiguator {
 }
 
 interface DateWeekCalculator {
-    fun localDateAndIsoWeek(epochMs: Long, zoneId: String): Pair<String, String>
-    fun dividerMeta(epochMs: Long, zoneId: String, weekStart: WeekStart): DateDividerMeta
+    /** The journal day and ISO week of [epochMs], where a new day starts at [dayStartHour]. */
+    fun localDateAndIsoWeek(epochMs: Long, zoneId: String, dayStartHour: Int): Pair<String, String>
+
+    /**
+     * Labels for an entry written at [epochMs]. Pass the entry's stored [localDate], which already
+     * accounts for when a new day starts. Without it, the calendar date in [zoneId] is used.
+     */
+    fun dividerMeta(
+        epochMs: Long,
+        zoneId: String,
+        weekStart: WeekStart,
+        localDate: String? = null,
+    ): DateDividerMeta
     fun weekKeyForLocalDate(localDate: String, weekStart: WeekStart): String
     fun weekLabelForLocalDate(localDate: String, weekStart: WeekStart): String
 }

@@ -205,6 +205,7 @@ class SearchViewModel @Inject constructor(
             epochMs = hit.createdAtMs,
             zoneId = hit.zoneId,
             weekStart = WeekStart.MONDAY,
+            localDate = hit.localDate,
         )
         return "${meta.dayLabel} \u00B7 ${meta.timeLabel}"
     }

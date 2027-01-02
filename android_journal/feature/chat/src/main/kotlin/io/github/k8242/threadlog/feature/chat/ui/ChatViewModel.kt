@@ -10,6 +10,7 @@ import androidx.paging.cachedIn
 import dagger.hilt.android.lifecycle.HiltViewModel
 import io.github.k8242.threadlog.core.model.Attachment
 import io.github.k8242.threadlog.core.model.ChatFeedFilter
+import io.github.k8242.threadlog.core.model.DayStart
 import io.github.k8242.threadlog.core.model.Entry
 import io.github.k8242.threadlog.core.model.EntryWithDetails
 import io.github.k8242.threadlog.core.model.Tag
@@ -88,6 +89,7 @@ data class ChatUiState(
     val tagDisplayLabels: Map<String, String> = emptyMap(),
     val tagSortOrder: TagSortOrder = TagSortOrder.RECENT,
     val weekStart: WeekStart = WeekStart.MONDAY,
+    val dayStartHour: Int = DayStart.DEFAULT_HOUR,
     val showHiddenAutoTags: Boolean = false,
     val showHiddenPlaceholderMessages: Boolean = false,
     val offlineOnlyLinks: Boolean = false,
@@ -189,6 +191,7 @@ class ChatViewModel @Inject constructor(
                 _uiState.update { state ->
                     state.copy(
                         weekStart = settings.weekStart,
+                        dayStartHour = settings.dayStartHour,
                         showHiddenAutoTags = settings.showHiddenAutoTagsInChat,
                         showHiddenPlaceholderMessages = settings.showHiddenPlaceholderMessages,
                         offlineOnlyLinks = settings.offlineOnlyLinks,
@@ -1689,8 +1692,8 @@ class ChatViewModel @Inject constructor(
 
     fun parseMessage(bodyRaw: String): ParsedMessage = messageParser.parse(bodyRaw)
 
-    fun dividerMeta(epochMs: Long, zoneId: String): DateDividerMeta =
-        dateWeekCalculator.dividerMeta(epochMs, zoneId, _uiState.value.weekStart)
+    fun dividerMeta(entry: Entry): DateDividerMeta =
+        dateWeekCalculator.dividerMeta(entry.createdAtMs, entry.zoneId, _uiState.value.weekStart, entry.localDate)
 
     fun timelinePeriodMeta(index: Int): DateDividerMeta? =
         _uiState.value.timelineIndex.monthWeekForIndex(

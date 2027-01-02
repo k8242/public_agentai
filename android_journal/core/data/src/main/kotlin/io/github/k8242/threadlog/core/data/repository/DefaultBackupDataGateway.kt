@@ -29,6 +29,7 @@ import io.github.k8242.threadlog.core.model.contract.BackupDataGateway
 import io.github.k8242.threadlog.core.model.contract.DateWeekCalculator
 import io.github.k8242.threadlog.core.model.contract.MessageParser
 import io.github.k8242.threadlog.core.model.contract.PendingAttachment
+import io.github.k8242.threadlog.core.model.contract.SettingsRepository
 import io.github.k8242.threadlog.core.parser.UuidV7
 import java.net.URI
 import java.time.DateTimeException
@@ -55,6 +56,7 @@ class DefaultBackupDataGateway @Inject constructor(
     private val hydrator: EntryHydrator,
     private val messageParser: MessageParser,
     private val dateWeekCalculator: DateWeekCalculator,
+    private val settingsRepository: SettingsRepository,
 ) : BackupDataGateway {
 
     override suspend fun exportSnapshot(): Pair<List<EntryWithDetails>, List<Tag>> =
@@ -231,7 +233,11 @@ class DefaultBackupDataGateway @Inject constructor(
     ): String {
         val resolvedZone = row.zoneId.ifBlank { ZoneId.systemDefault().id }
         val createdAtMs = parseIsoToEpochMs(row.createdAtIso, resolvedZone, nowMs)
-        val (localDate, isoWeek) = dateWeekCalculator.localDateAndIsoWeek(createdAtMs, resolvedZone)
+        val (localDate, isoWeek) = dateWeekCalculator.localDateAndIsoWeek(
+            createdAtMs,
+            resolvedZone,
+            settingsRepository.getSettings().dayStartHour,
+        )
         val parsed = messageParser.parse(row.bodyRaw)
         val updatedAtMs = row.updatedAtIso
             ?.takeIf { it.isNotBlank() }

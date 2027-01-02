@@ -148,6 +148,25 @@
             <span class="nav-badge badge-subtle">Template</span>
           </button>
 
+          <label class="nav-item nav-item-tool stage3-only hidden" title="Notes written before this time count toward the previous day. Set the same time on your phone.">
+            <span class="nav-item-label">
+              <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+                <circle cx="12" cy="12" r="9"></circle>
+                <polyline points="12 7 12 12 15 14"></polyline>
+              </svg>
+              <span>New day starts at</span>
+            </span>
+            <select id="day-start-select" class="filter-select">
+              <option value="0">Midnight</option>
+              <option value="1">1 AM</option>
+              <option value="2">2 AM</option>
+              <option value="3" selected>3 AM</option>
+              <option value="4">4 AM</option>
+              <option value="5">5 AM</option>
+              <option value="6">6 AM</option>
+            </select>
+          </label>
+
           <a id="sidebar-open-sheet-link" class="nav-item nav-item-link stage3-cloud-only hidden" href="#" target="_blank" rel="noopener noreferrer">
             <span class="nav-item-label">
               <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
@@ -565,8 +584,8 @@
             <option value="tiddlywiki">TiddlyWiki (.tid)</option>
           </select>
           <select id="digest-order-select" class="filter-select" aria-label="Day order">
-            <option value="desc">Days: Sun → Mon</option>
             <option value="asc">Days: Mon → Sun</option>
+            <option value="desc">Days: Sun → Mon</option>
           </select>
           <select id="digest-spending-select" class="filter-select" aria-label="Spending detection">
             <option value="auto">Spending: Auto ($)</option>

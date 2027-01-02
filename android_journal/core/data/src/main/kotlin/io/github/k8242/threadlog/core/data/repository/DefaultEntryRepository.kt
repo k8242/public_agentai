@@ -43,6 +43,7 @@ import io.github.k8242.threadlog.core.model.contract.DateWeekCalculator
 import io.github.k8242.threadlog.core.model.contract.EntryRepository
 import io.github.k8242.threadlog.core.model.contract.MessageParser
 import io.github.k8242.threadlog.core.model.contract.PendingAttachment
+import io.github.k8242.threadlog.core.model.contract.SettingsRepository
 import io.github.k8242.threadlog.core.model.parser.InlineTagToken
 import io.github.k8242.threadlog.core.model.parser.TagTriggerKind
 import io.github.k8242.threadlog.core.parser.DefaultMessageParser
@@ -82,6 +83,7 @@ class DefaultEntryRepository @Inject constructor(
     private val hydrator: EntryHydrator,
     private val messageParser: MessageParser,
     private val dateWeekCalculator: DateWeekCalculator,
+    private val settingsRepository: SettingsRepository,
 ) : EntryRepository {
 
     private val dataVersionCounter = AtomicLong(0L)
@@ -332,7 +334,6 @@ class DefaultEntryRepository @Inject constructor(
     ): EntryWithDetails {
         SensitiveCredentialGuard.requireAllowed(bodyRaw)
         val resolvedZoneId = zoneId?.takeIf { it.isNotBlank() } ?: ZoneId.systemDefault().id
-        val (localDate, isoWeek) = dateWeekCalculator.localDateAndIsoWeek(nowMs, resolvedZoneId)
         val (cleanedBodyRaw, inlineTags) = DefaultMessageParser.stripInlineTagsAndUnescape(bodyRaw)
         val parsed = messageParser.parse(cleanedBodyRaw)
         val entryId = UuidV7.generate(nowMs)
@@ -365,6 +366,7 @@ class DefaultEntryRepository @Inject constructor(
         }
 
         return database.inWriteTransaction {
+            val (localDate, isoWeek) = journalDateAndWeek(nowMs, resolvedZoneId)
             val resolvedInlineTagIds = resolveOrCreateInlineTags(inlineTags)
             val distinctTagIds = (userTagIds + resolvedInlineTagIds).distinct()
             val validTags = if (distinctTagIds.isEmpty()) {
@@ -650,11 +652,11 @@ class DefaultEntryRepository @Inject constructor(
         nowMs: Long,
     ) {
         val validatedZoneId = ZoneId.of(zoneId.trim()).id
-        val (localDate, isoWeek) = dateWeekCalculator.localDateAndIsoWeek(createdAtMs, validatedZoneId)
         val effectivePriority = if (taskStatus == TaskStatus.NONE) TaskPriority.NONE else taskPriority
 
         database.inWriteTransaction {
             val existing = entryDao.getById(entryId) ?: return@inWriteTransaction
+            val (localDate, isoWeek) = journalDateAndWeek(createdAtMs, validatedZoneId)
             val taskChanged = existing.taskStatus != taskStatus.name ||
                 existing.taskPriority != effectivePriority.name
             // Preserve existing.updatedAtMs when only timestamp, timezone, highlight, or archive status changed.
@@ -680,6 +682,27 @@ class DefaultEntryRepository @Inject constructor(
             hydrator.recomputeAndPersistContentHash(entryId)
         }
     }
+
+    override suspend fun refreshJournalDates(): Int = database.inWriteTransaction {
+        val dayStartHour = settingsRepository.getSettings().dayStartHour
+        var moved = 0
+        for (row in entryDao.getAllJournalDates()) {
+            val (localDate, isoWeek) =
+                dateWeekCalculator.localDateAndIsoWeek(row.createdAtMs, row.zoneId, dayStartHour)
+            if (localDate != row.localDate || isoWeek != row.isoWeek) {
+                entryDao.updateJournalDate(row.id, localDate, isoWeek)
+                moved++
+            }
+        }
+        moved
+    }
+
+    /**
+     * Call inside the write transaction that saves the result. A change of the day start is stored before
+     * [refreshJournalDates] runs, so an entry saved with the old hour is always corrected by it.
+     */
+    private suspend fun journalDateAndWeek(epochMs: Long, zoneId: String): Pair<String, String> =
+        dateWeekCalculator.localDateAndIsoWeek(epochMs, zoneId, settingsRepository.getSettings().dayStartHour)
 
     override suspend fun toggleReaction(
         entryId: String,

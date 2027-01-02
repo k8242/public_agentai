@@ -480,8 +480,32 @@ export function formatDateHeading(localDate, createdAtMs, zoneId) {
   return key;
 }
 
+/** Hour at which a new journal day starts, unless changed. Same as DayStart.kt in the Android app. */
+export const DEFAULT_DAY_START_HOUR = 3;
+/** Latest hour offered, 6 AM. */
+export const MAX_DAY_START_HOUR = 6;
+
+let dayStartHour = DEFAULT_DAY_START_HOUR;
+
+/** @returns {number} */
+export function getDayStartHour() {
+  return dayStartHour;
+}
+
 /**
- * Compute YYYY-MM-DD key for a timestamp in optional timezone.
+ * Set the hour (0 to 6) at which a new journal day starts. Anything else restores the default.
+ * @param {unknown} hour
+ */
+export function setDayStartHour(hour) {
+  const text = String(hour ?? '').trim();
+  const value = text === '' ? NaN : Number(text);
+  const valid = Number.isInteger(value) && value >= 0 && value <= MAX_DAY_START_HOUR;
+  dayStartHour = valid ? value : DEFAULT_DAY_START_HOUR;
+}
+
+/**
+ * Compute YYYY-MM-DD key of the journal day a timestamp belongs to, in optional timezone.
+ * Before the day start hour, that is still the previous date.
  * @param {number} ms
  * @param {string} [zoneId]
  * @returns {string}
@@ -493,16 +517,22 @@ export function getLocalDateKey(ms, zoneId) {
       year: 'numeric',
       month: '2-digit',
       day: '2-digit',
+      hour: '2-digit',
+      hourCycle: 'h23',
       ...(zoneId ? { timeZone: zoneId } : {}),
     }).formatToParts(date);
     const y = parts.find((p) => p.type === 'year')?.value;
     const m = parts.find((p) => p.type === 'month')?.value;
     const d = parts.find((p) => p.type === 'day')?.value;
-    if (y && m && d) return `${y}-${m}-${d}`;
+    const hour = Number(parts.find((p) => p.type === 'hour')?.value);
+    if (y && m && d) {
+      if (hour >= dayStartHour) return `${y}-${m}-${d}`;
+      return new Date(Date.UTC(Number(y), Number(m) - 1, Number(d) - 1)).toISOString().slice(0, 10);
+    }
   } catch {
     // Fallback below.
   }
-  return date.toISOString().slice(0, 10);
+  return new Date(ms - dayStartHour * 3_600_000).toISOString().slice(0, 10);
 }
 
 /**

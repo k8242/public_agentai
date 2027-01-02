@@ -222,6 +222,7 @@ class ContextWindowViewModel @Inject constructor(
             epochMs = entry.createdAtMs,
             zoneId = entry.zoneId,
             weekStart = currentWeekStart,
+            localDate = entry.localDate,
         )
         return "${meta.dayLabel} \u00B7 ${meta.timeLabel}"
     }

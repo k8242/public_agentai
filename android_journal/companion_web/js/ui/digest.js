@@ -492,13 +492,13 @@ export const DIGEST_PLACEHOLDER_REFERENCE = Object.freeze([
   { token: '{{year}}', desc: 'ISO week-year (e.g. 2026)' },
   { token: '{{year_tag}}', desc: 'Year tag (e.g. z2026)' },
   { token: '{{entry_count}}', desc: 'Total notes logged in week' },
-  { token: '{{topics_by_day}}', desc: 'Highlighted notes grouped by day (sun..mon)' },
+  { token: '{{topics_by_day}}', desc: 'Highlighted notes grouped by day (mon..sun)' },
   { token: '{{chats}}', desc: 'Entries tagged #chats / #shares' },
   { token: '{{reading_media}}', desc: 'Reading/media notes + captured bookmarks' },
   { token: '{{wins}}', desc: 'Wins, completed TODOs & highlights with [Day]' },
   { token: '{{til}}', desc: 'Today I Learned (#til) entries' },
   { token: '{{spending_total}}', desc: 'Total weekly spending (e.g. $170.00)' },
-  { token: '{{spending_by_day}}', desc: 'Per-day spending breakdown (sun..mon)' },
+  { token: '{{spending_by_day}}', desc: 'Per-day spending breakdown (mon..sun)' },
   { token: '{{open_todos}}', desc: 'Open TODOs logged during the week' },
   { token: '{{completed_todos}}', desc: 'Completed TODOs during the week' },
   { token: '{{highlights}}', desc: 'Starred/highlighted notes' },
@@ -522,7 +522,7 @@ export const DIGEST_PLACEHOLDER_REFERENCE = Object.freeze([
  * @param {Object} [options]
  * @param {string|Date} [options.anchorDate] Any date within the target week
  * @param {'markdown'|'tiddlywiki'} [options.format='markdown']
- * @param {'desc'|'asc'} [options.dayOrder='desc'] `'desc'` = Sun → Mon (screenshot default)
+ * @param {'desc'|'asc'} [options.dayOrder='asc'] `'asc'` = Mon → Sun
  * @param {'auto'|'tags_only'} [options.spendingMode='auto']
  * @param {Record<string, string[]>} [options.sectionTags] Custom tag mappings
  * @param {string[]} [options.trackerEmojis] Tracked emojis for day headers
@@ -531,7 +531,7 @@ export const DIGEST_PLACEHOLDER_REFERENCE = Object.freeze([
 export function buildWeeklyDigestContext(entries, options = {}) {
   const calendar = computeWeekCalendarMeta(options.anchorDate);
   const format = options.format === 'tiddlywiki' ? 'tiddlywiki' : 'markdown';
-  const dayOrder = options.dayOrder === 'asc' ? 'asc' : 'desc';
+  const dayOrder = options.dayOrder === 'desc' ? 'desc' : 'asc';
   const spendingMode = options.spendingMode === 'tags_only' ? 'tags_only' : 'auto';
   const emptyPlaceholder = options.emptyPlaceholder ?? '(none)';
 

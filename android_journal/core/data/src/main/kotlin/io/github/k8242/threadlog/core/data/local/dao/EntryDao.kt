@@ -100,6 +100,12 @@ interface EntryDao {
     @Query("SELECT * FROM entries ORDER BY created_at_ms ASC, id ASC")
     suspend fun getAll(): List<EntryEntity>
 
+    @Query("SELECT id, created_at_ms AS createdAtMs, zone_id AS zoneId, local_date AS localDate, iso_week AS isoWeek FROM entries")
+    suspend fun getAllJournalDates(): List<JournalDateProjection>
+
+    @Query("UPDATE entries SET local_date = :localDate, iso_week = :isoWeek WHERE id = :entryId")
+    suspend fun updateJournalDate(entryId: String, localDate: String, isoWeek: String)
+
     @Query("SELECT id FROM entries WHERE deleted_at_ms IS NULL")
     suspend fun getAllActiveIds(): List<String>
 
@@ -967,6 +973,14 @@ interface EntryDao {
     )
     suspend fun getActiveEntryIdsForDates(localDates: List<String>): List<DailyEntryIdProjection>
 }
+
+data class JournalDateProjection(
+    val id: String,
+    val createdAtMs: Long,
+    val zoneId: String,
+    val localDate: String,
+    val isoWeek: String,
+)
 
 data class DailyEntryIdProjection(
     val id: String,

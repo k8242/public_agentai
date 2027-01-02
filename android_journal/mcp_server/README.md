@@ -62,6 +62,10 @@ Then try "What are my open TODOs in ThreadLog?"
 
 The Claude phone app and claude.ai can't use this server, because it runs only on your computer.
 
+## When a day starts
+
+Notes written before 3 AM are dated the day before, as in the app. If you changed **New day starts at** in the app's settings, set the `THREADLOG_DAY_START_HOUR` environment variable for this server to the same hour, from `0` (midnight) to `6`.
+
 ## Development
 
 The server reuses the sheet parsing and note creation in `companion_web/js/api/`, so changes there can affect it. Tests run against an in-memory stand-in for Google:

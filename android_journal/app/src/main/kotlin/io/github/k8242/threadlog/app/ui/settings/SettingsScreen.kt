@@ -58,6 +58,7 @@ import io.github.k8242.threadlog.app.BuildConfig
 import io.github.k8242.threadlog.app.ui.theme.AvailableColorSchemes
 import io.github.k8242.threadlog.core.model.AppColorScheme
 import io.github.k8242.threadlog.core.model.BackupCadence
+import io.github.k8242.threadlog.core.model.DayStart
 import io.github.k8242.threadlog.core.model.ThemeMode
 import io.github.k8242.threadlog.core.model.UserSettings
 import io.github.k8242.threadlog.core.model.WeekStart
@@ -85,6 +86,12 @@ class SettingsViewModel @Inject constructor(
     fun setWeekStart(weekStart: WeekStart) {
         viewModelScope.launch {
             settingsRepository.setWeekStart(weekStart)
+        }
+    }
+
+    fun setDayStartHour(hour: Int) {
+        viewModelScope.launch {
+            settingsRepository.setDayStartHour(hour)
         }
     }
 
@@ -238,6 +245,31 @@ fun SettingsScreen(
                     selected = userSettings.weekStart == WeekStart.SUNDAY,
                     onClick = { viewModel.setWeekStart(WeekStart.SUNDAY) },
                     label = { Text("Sunday") },
+                )
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "New day starts at",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Medium,
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    DayStart.HOURS.forEach { hour ->
+                        FilterChip(
+                            selected = userSettings.dayStartHour == hour,
+                            onClick = { viewModel.setDayStartHour(hour) },
+                            label = { Text(dayStartLabel(hour)) },
+                        )
+                    }
+                }
+                Text(
+                    text = "Notes written before this time count toward the previous day. " +
+                        "Changing it moves existing notes too. Their times stay the same.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
 
@@ -398,6 +430,8 @@ private fun SettingsToggleRow(
         )
     }
 }
+
+internal fun dayStartLabel(hour: Int): String = if (hour == 0) "Midnight" else "$hour AM"
 
 internal val BackupCadenceChipOrder: List<BackupCadence> = listOf(
     BackupCadence.SMART,

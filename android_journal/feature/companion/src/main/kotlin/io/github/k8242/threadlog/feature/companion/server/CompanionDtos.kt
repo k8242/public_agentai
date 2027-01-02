@@ -85,6 +85,7 @@ data class CompanionTagSummaryDto(
 @Serializable
 data class TagsResponseDto(
     val tagSortOrder: String,
+    val dayStartHour: Int,
     val overview: DrawerOverviewDto,
     val tags: List<CompanionTagSummaryDto>,
     val recentTags: List<CompanionTagDto>,

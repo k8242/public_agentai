@@ -11,8 +11,11 @@ import {
   escapeHtml,
   formatSelectedEntriesForCopy,
   formatTimestamp,
+  getDayStartHour,
+  getLocalDateKey,
   renderFormattedBody,
   resolveTagColors,
+  setDayStartHour,
   sortTags,
 } from '../js/ui/format.js';
 import { LAN_TOKEN_STORAGE_KEY, LanDataAdapter } from '../js/api/lanAdapter.js';
@@ -54,6 +57,30 @@ import {
 } from '../js/ui/digest.js';
 
 describe('format.js', () => {
+  it('getLocalDateKey keeps notes written before the day start hour on the previous day', () => {
+    const la = (iso) => getLocalDateKey(Date.parse(iso), 'America/Los_Angeles');
+    try {
+      // 3 AM by default, including across a year boundary.
+      assert.equal(la('2027-01-01T01:00:00-08:00'), '2026-12-31');
+      assert.equal(la('2027-01-01T02:59:59-08:00'), '2026-12-31');
+      assert.equal(la('2027-01-01T03:00:00-08:00'), '2027-01-01');
+      // Clocks jump from 2 AM to 3 AM on this day, and the wall clock decides.
+      assert.equal(la('2026-03-08T01:59:00-08:00'), '2026-03-07');
+      assert.equal(la('2026-03-08T03:00:00-07:00'), '2026-03-08');
+
+      setDayStartHour('0');
+      assert.equal(la('2027-01-01T00:00:00-08:00'), '2027-01-01');
+      setDayStartHour(5);
+      assert.equal(la('2027-01-01T04:59:00-08:00'), '2026-12-31');
+      for (const invalid of [null, undefined, '', 'x', -1, 7, 2.5]) {
+        setDayStartHour(invalid);
+        assert.equal(getDayStartHour(), 3);
+      }
+    } finally {
+      setDayStartHour(null);
+    }
+  });
+
   it('escapeHtml strictly escapes all dangerous HTML characters', () => {
     assert.equal(
       escapeHtml(`<script>alert("x" & 'y')</script>`),

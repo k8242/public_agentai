@@ -4,6 +4,7 @@
 
 import { serveStdio } from '@modelcontextprotocol/server/stdio';
 
+import { setDayStartHour } from '../../companion_web/js/ui/format.js';
 import { createTokenSource, readClientFile, saveCredentials, signIn } from './googleAuth.js';
 import { Journal } from './journal.js';
 import { createServer } from './server.js';
@@ -20,6 +21,9 @@ async function login(clientFile) {
   const { note_count } = await new Journal({ getAccessToken: createTokenSource() }).listTags();
   console.log(`Signed in. Found your journal, with ${note_count} notes that are not archived.`);
 }
+
+// Only needed if the app's "New day starts at" setting is not 3 AM.
+setDayStartHour(process.env.THREADLOG_DAY_START_HOUR);
 
 const [command, ...args] = process.argv.slice(2);
 if (command === undefined) {

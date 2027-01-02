@@ -105,6 +105,35 @@ class EntryAndTagRepositoryTest {
     }
 
     @Test
+    fun dayStartHour_datesNewNotes_andRefreshMovesExistingOnesWithoutMarkingThemChanged() = runTest {
+        val oneAm = Instant.parse("2026-11-23T09:00:00Z").toEpochMilli() // Mon 1 AM America/Los_Angeles
+        val noon = Instant.parse("2026-11-23T20:00:00Z").toEpochMilli()
+        suspend fun create(ms: Long) = graph.entryRepository.createEntry(
+            bodyRaw = "note",
+            userTagIds = emptyList(),
+            nowMs = ms,
+            zoneId = "America/Los_Angeles",
+        ).entry
+
+        // A note dated by an app version whose days started at midnight.
+        graph.settingsRepository.setDayStartHour(0)
+        val late = create(oneAm)
+        val midday = create(noon)
+        assertThat(late.localDate).isEqualTo("2026-11-23")
+
+        graph.settingsRepository.setDayStartHour(3)
+        assertThat(graph.entryRepository.refreshJournalDates()).isEqualTo(1)
+
+        val (sunday) = graph.entryRepository.observeEntriesForDate("2026-11-22", null).first()
+        assertThat(sunday.entry).isEqualTo(late.copy(localDate = "2026-11-22", isoWeek = "2026-W47"))
+        val (monday) = graph.entryRepository.observeEntriesForDate("2026-11-23", null).first()
+        assertThat(monday.entry).isEqualTo(midday)
+
+        assertThat(create(oneAm + 1).localDate).isEqualTo("2026-11-22")
+        assertThat(graph.entryRepository.refreshJournalDates()).isEqualTo(0)
+    }
+
+    @Test
     fun softDeleteUndo_andReplyPreviewReflectsActiveAndDeletedParent() = runTest {
         val t1 = 1_763_568_000_000L
         val t2 = t1 + 60_000L
