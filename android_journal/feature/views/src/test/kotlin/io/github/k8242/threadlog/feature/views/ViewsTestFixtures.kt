@@ -207,6 +207,10 @@ internal class FakeSettingsRepository(
 
     override suspend fun getSettings(): UserSettings = settingsFlow.value
 
+    override suspend fun setDayStartHour(hour: Int) {
+        settingsFlow.value = settingsFlow.value.copy(dayStartHour = hour)
+    }
+
     override suspend fun setWeekStart(weekStart: WeekStart) {
         settingsFlow.value = settingsFlow.value.copy(weekStart = weekStart)
     }

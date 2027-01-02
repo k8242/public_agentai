@@ -174,9 +174,19 @@ class ChatDividerLogicTest {
     @Test
     fun `formatEditedLabel returns null when unedited or not newer than creation`() {
         val created = epochMs(2026, 11, 22, 19, 40)
-        assertThat(ChatDividerLogic.formatEditedLabel(created, null, zone)).isNull()
-        assertThat(ChatDividerLogic.formatEditedLabel(created, created, zone)).isNull()
-        assertThat(ChatDividerLogic.formatEditedLabel(created, created - 1_000L, zone)).isNull()
+        assertThat(ChatDividerLogic.formatEditedLabel(created, null, zone, dayStartHour = 0)).isNull()
+        assertThat(ChatDividerLogic.formatEditedLabel(created, created, zone, dayStartHour = 0)).isNull()
+        assertThat(ChatDividerLogic.formatEditedLabel(created, created - 1_000L, zone, dayStartHour = 0)).isNull()
+    }
+
+    @Test
+    fun `formatEditedLabel counts an edit before the day start as the same day`() {
+        val created = epochMs(2026, 11, 19, 23, 0)
+        val oneAmEdit = epochMs(2026, 11, 20, 1, 5)
+        assertThat(ChatDividerLogic.formatEditedLabel(created, oneAmEdit, zone, dayStartHour = 3))
+            .isEqualTo("Edited 1:05 AM")
+        assertThat(ChatDividerLogic.formatEditedLabel(created, oneAmEdit, zone, dayStartHour = 0))
+            .isEqualTo("Edited Nov 20, 1:05 AM")
     }
 
     @Test
@@ -184,15 +194,15 @@ class ChatDividerLogicTest {
         val created = epochMs(2026, 11, 22, 19, 40)
 
         val sameDayEdit = epochMs(2026, 11, 22, 20, 5)
-        assertThat(ChatDividerLogic.formatEditedLabel(created, sameDayEdit, zone))
+        assertThat(ChatDividerLogic.formatEditedLabel(created, sameDayEdit, zone, dayStartHour = 0))
             .isEqualTo("Edited 8:05 PM")
 
         val nextDaySameYearEdit = epochMs(2026, 11, 23, 9, 12)
-        assertThat(ChatDividerLogic.formatEditedLabel(created, nextDaySameYearEdit, zone))
+        assertThat(ChatDividerLogic.formatEditedLabel(created, nextDaySameYearEdit, zone, dayStartHour = 0))
             .isEqualTo("Edited Nov 23, 9:12 AM")
 
         val nextYearEdit = epochMs(2027, 1, 3, 9, 12)
-        assertThat(ChatDividerLogic.formatEditedLabel(created, nextYearEdit, zone))
+        assertThat(ChatDividerLogic.formatEditedLabel(created, nextYearEdit, zone, dayStartHour = 0))
             .isEqualTo("Edited Jan 3, 2027, 9:12 AM")
     }
 }

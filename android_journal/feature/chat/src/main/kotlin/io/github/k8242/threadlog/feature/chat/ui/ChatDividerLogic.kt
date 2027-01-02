@@ -3,6 +3,7 @@
 
 package io.github.k8242.threadlog.feature.chat.ui
 
+import io.github.k8242.threadlog.core.model.DayStart
 import io.github.k8242.threadlog.core.model.WeekStart
 import io.github.k8242.threadlog.core.model.contract.DateWeekCalculator
 import io.github.k8242.threadlog.core.model.parser.DateDividerMeta
@@ -40,22 +41,24 @@ object ChatDividerLogic {
      * - Same local day: `"Edited 8:05 PM"`
      * - Different day, same year: `"Edited Nov 22, 9:12 AM"`
      * - Different year: `"Edited Jan 3, 2027, 9:12 AM"`
+     * Days start at [dayStartHour], so an edit before then counts as the previous day.
      * Returns `null` when the entry has not been edited (`updatedAtMs == null` or `<= createdAtMs`).
      */
     fun formatEditedLabel(
         createdAtMs: Long,
         updatedAtMs: Long?,
         zoneId: String,
+        dayStartHour: Int,
     ): String? {
         if (updatedAtMs == null || updatedAtMs <= createdAtMs) return null
         val zone = runCatching { ZoneId.of(zoneId) }.getOrElse { ZoneId.systemDefault() }
-        val createdZdt = Instant.ofEpochMilli(createdAtMs).atZone(zone)
-        val updatedZdt = Instant.ofEpochMilli(updatedAtMs).atZone(zone)
-        val timeText = updatedZdt.format(TIME_FORMATTER)
+        val createdDay = DayStart.journalDate(createdAtMs, zone, dayStartHour)
+        val updatedDay = DayStart.journalDate(updatedAtMs, zone, dayStartHour)
+        val timeText = Instant.ofEpochMilli(updatedAtMs).atZone(zone).format(TIME_FORMATTER)
         return when {
-            createdZdt.toLocalDate() == updatedZdt.toLocalDate() -> "Edited $timeText"
-            createdZdt.year == updatedZdt.year -> "Edited ${updatedZdt.format(MONTH_DAY_FORMATTER)}, $timeText"
-            else -> "Edited ${updatedZdt.format(MONTH_DAY_YEAR_FORMATTER)}, $timeText"
+            createdDay == updatedDay -> "Edited $timeText"
+            createdDay.year == updatedDay.year -> "Edited ${updatedDay.format(MONTH_DAY_FORMATTER)}, $timeText"
+            else -> "Edited ${updatedDay.format(MONTH_DAY_YEAR_FORMATTER)}, $timeText"
         }
     }
 

@@ -7,10 +7,12 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import io.github.k8242.threadlog.core.model.AppColorScheme
 import io.github.k8242.threadlog.core.model.BackupCadence
+import io.github.k8242.threadlog.core.model.DayStart
 import io.github.k8242.threadlog.core.model.TagSortOrder
 import io.github.k8242.threadlog.core.model.ThemeMode
 import io.github.k8242.threadlog.core.model.UserSettings
@@ -43,6 +45,13 @@ class DataStoreSettingsRepository @Inject constructor(
     override suspend fun setWeekStart(weekStart: WeekStart) {
         dataStore.edit { prefs ->
             prefs[KEY_WEEK_START] = weekStart.name
+        }
+    }
+
+    override suspend fun setDayStartHour(hour: Int) {
+        require(hour in DayStart.HOURS) { "Unsupported day start hour: $hour" }
+        dataStore.edit { prefs ->
+            prefs[KEY_DAY_START_HOUR] = hour
         }
     }
 
@@ -222,6 +231,7 @@ class DataStoreSettingsRepository @Inject constructor(
 
         return UserSettings(
             weekStart = weekStart,
+            dayStartHour = this[KEY_DAY_START_HOUR]?.takeIf { it in DayStart.HOURS } ?: DayStart.DEFAULT_HOUR,
             offlineOnlyLinks = this[KEY_OFFLINE_ONLY_LINKS] ?: false,
             showHiddenAutoTagsInChat = this[KEY_SHOW_HIDDEN_AUTO_TAGS] ?: false,
             showHiddenPlaceholderMessages = this[KEY_SHOW_HIDDEN_PLACEHOLDERS] ?: false,
@@ -245,6 +255,7 @@ class DataStoreSettingsRepository @Inject constructor(
         const val SETTINGS_DATASTORE_NAME: String = "threadlog_settings"
 
         private val KEY_WEEK_START = stringPreferencesKey("week_start")
+        private val KEY_DAY_START_HOUR = intPreferencesKey("day_start_hour")
         private val KEY_OFFLINE_ONLY_LINKS = booleanPreferencesKey("offline_only_links")
         private val KEY_SHOW_HIDDEN_AUTO_TAGS = booleanPreferencesKey("show_hidden_auto_tags_in_chat")
         private val KEY_SHOW_HIDDEN_PLACEHOLDERS = booleanPreferencesKey("show_hidden_placeholder_messages")

@@ -246,6 +246,7 @@ class CompanionApiHandler @Inject constructor(
 
         val response = TagsResponseDto(
             tagSortOrder = sortOrder.name,
+            dayStartHour = settings.dayStartHour,
             overview = overview.toDto(),
             tags = sortedSummaries.map { it.toDto(displayLabels[it.tag.id]) },
             recentTags = recentTags.map { it.toDto(displayLabels[it.id]) },

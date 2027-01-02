@@ -59,5 +59,6 @@ data class DateDividerMeta(
     val weekLabel: String,             // "Week 47 · Nov 16–22"
     val dayKey: String,                // "2026-11-19"
     val dayLabel: String,              // "Thu, Nov 19"
+    val periodLabel: String,           // "2026 Nov 19 Thu • Week 47: Nov 16 - Nov 22"
     val timeLabel: String,             // "8:15 AM" (anchored in entry's zoneId)
 )

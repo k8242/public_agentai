@@ -286,7 +286,7 @@ fun ChatScreen(
             }
             val topEntry = lazyPagingItems.peek(topVisibleIndex)
             if (topEntry != null) {
-                viewModel.dividerMeta(topEntry.entry.createdAtMs, topEntry.entry.zoneId)
+                viewModel.dividerMeta(topEntry.entry)
             } else {
                 viewModel.timelinePeriodMeta(topVisibleIndex)
             }
@@ -517,26 +517,34 @@ fun ChatScreen(
                             null
                         }
 
-                        val currentMeta = remember(item.entry.createdAtMs, item.entry.zoneId, uiState.weekStart) {
-                            viewModel.dividerMeta(item.entry.createdAtMs, item.entry.zoneId)
+                        val currentMeta = remember(
+                            item.entry.createdAtMs,
+                            item.entry.zoneId,
+                            item.entry.localDate,
+                            uiState.weekStart,
+                        ) {
+                            viewModel.dividerMeta(item.entry)
                         }
                         val editedLabel = remember(
                             item.entry.createdAtMs,
                             item.entry.updatedAtMs,
                             item.entry.zoneId,
+                            uiState.dayStartHour,
                         ) {
                             ChatDividerLogic.formatEditedLabel(
                                 createdAtMs = item.entry.createdAtMs,
                                 updatedAtMs = item.entry.updatedAtMs,
                                 zoneId = item.entry.zoneId,
+                                dayStartHour = uiState.dayStartHour,
                             )
                         }
                         val olderMeta = remember(
                             olderItem?.entry?.createdAtMs,
                             olderItem?.entry?.zoneId,
+                            olderItem?.entry?.localDate,
                             uiState.weekStart,
                         ) {
-                            olderItem?.let { viewModel.dividerMeta(it.entry.createdAtMs, it.entry.zoneId) }
+                            olderItem?.let { viewModel.dividerMeta(it.entry) }
                         }
                         val dividerVisibility = remember(currentMeta, olderMeta) {
                             ChatDividerLogic.computeDividerVisibility(currentMeta, olderMeta)
@@ -618,11 +626,10 @@ fun ChatScreen(
                     }
                 }
 
-                // Floating sticky Month · Week pill at top of the feed
+                // Floating sticky Day · Week pill at top of the feed
                 stickyPeriodMeta?.let { meta ->
                     StickyPeriodPill(
-                        monthLabel = meta.monthLabel,
-                        weekLabel = meta.weekLabel,
+                        periodLabel = meta.periodLabel,
                         modifier = Modifier
                             .align(Alignment.TopCenter)
                             .padding(top = 6.dp),

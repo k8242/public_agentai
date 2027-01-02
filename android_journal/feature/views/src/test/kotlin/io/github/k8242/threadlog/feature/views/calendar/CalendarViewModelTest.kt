@@ -35,6 +35,7 @@ class CalendarViewModelTest {
     private val leafDisambiguator = DefaultLeafDisambiguator()
 
     private fun createViewModel(
+        todayProvider: (Int) -> LocalDate = { fixedToday },
         entryRepo: FakeEntryRepository,
         tagRepo: FakeTagRepository = FakeTagRepository(),
         settingsRepo: FakeSettingsRepository = FakeSettingsRepository(),
@@ -44,8 +45,37 @@ class CalendarViewModelTest {
         settingsRepository = settingsRepo,
         dateWeekCalculator = dateWeekCalculator,
         leafDisambiguator = leafDisambiguator,
-        todayProvider = { fixedToday },
+        todayProvider = todayProvider,
     )
+
+    @Test
+    fun `today follows the day start hour until another day is picked`() = runTest {
+        // At 1 AM on Nov 1, today is still Oct 31 unless days start at midnight.
+        val settingsRepo = FakeSettingsRepository(UserSettings(dayStartHour = 0))
+        val viewModel = createViewModel(
+            todayProvider = { hour -> if (hour > 1) LocalDate.of(2026, 10, 31) else LocalDate.of(2026, 11, 1) },
+            entryRepo = FakeEntryRepository(),
+            settingsRepo = settingsRepo,
+        )
+
+        viewModel.uiState.test {
+            advanceUntilIdle()
+            val midnight = expectMostRecentItem()
+            assertThat(midnight.selectedDate).isEqualTo("2026-11-01")
+            assertThat(midnight.displayedMonth).isEqualTo(YearMonth.of(2026, 11))
+
+            settingsRepo.setDayStartHour(3)
+            advanceUntilIdle()
+            val threeAm = expectMostRecentItem()
+            assertThat(threeAm.selectedDate).isEqualTo("2026-10-31")
+            assertThat(threeAm.displayedMonth).isEqualTo(YearMonth.of(2026, 10))
+
+            viewModel.selectDate("2026-10-12")
+            settingsRepo.setDayStartHour(0)
+            advanceUntilIdle()
+            assertThat(expectMostRecentItem().selectedDate).isEqualTo("2026-10-12")
+        }
+    }
 
     @Test
     fun `month navigation updates displayedMonth, monthLabel, and jumpToToday resets month and selectedDate`() = runTest {

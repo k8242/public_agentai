@@ -225,6 +225,7 @@ data class DrawerTagSummary(
 @Serializable
 data class UserSettings(
     val weekStart: WeekStart = WeekStart.MONDAY,
+    val dayStartHour: Int = DayStart.DEFAULT_HOUR, // Hour (0-23) when a new journal day starts
     val offlineOnlyLinks: Boolean = false,
     val showHiddenAutoTagsInChat: Boolean = false,
     val showHiddenPlaceholderMessages: Boolean = false,

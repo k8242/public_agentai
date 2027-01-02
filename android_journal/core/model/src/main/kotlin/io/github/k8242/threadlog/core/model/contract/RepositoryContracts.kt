@@ -117,6 +117,12 @@ interface EntryRepository {
         emoji: String,
         nowMs: Long = System.currentTimeMillis(),
     ) {}
+    /**
+     * Moves every entry to the day it belongs to under the current [UserSettings.dayStartHour],
+     * leaving timestamps, edit marks and sync state alone. Returns how many entries moved.
+     */
+    suspend fun refreshJournalDates(): Int = 0
+
     suspend fun softDeleteEntry(entryId: String, nowMs: Long = System.currentTimeMillis())
     suspend fun undoSoftDelete(entryId: String)
     suspend fun findEntryOffset(
@@ -211,6 +217,9 @@ interface SettingsRepository {
     val settings: Flow<UserSettings>
     suspend fun getSettings(): UserSettings
     suspend fun setWeekStart(weekStart: WeekStart)
+
+    /** The app watches this setting and runs [EntryRepository.refreshJournalDates] after each change. */
+    suspend fun setDayStartHour(hour: Int) {}
     suspend fun setOfflineOnlyLinks(enabled: Boolean)
     suspend fun setShowHiddenAutoTagsInChat(show: Boolean)
     suspend fun setShowHiddenPlaceholderMessages(show: Boolean) {}

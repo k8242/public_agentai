@@ -17,9 +17,15 @@ import io.github.k8242.threadlog.core.data.repository.DefaultEntryRepository
 import io.github.k8242.threadlog.core.data.repository.DefaultSearchRepository
 import io.github.k8242.threadlog.core.data.repository.DefaultTagRepository
 import io.github.k8242.threadlog.core.data.repository.EntryHydrator
+import io.github.k8242.threadlog.core.model.BackupCadence
+import io.github.k8242.threadlog.core.model.UserSettings
+import io.github.k8242.threadlog.core.model.WeekStart
+import io.github.k8242.threadlog.core.model.contract.SettingsRepository
 import io.github.k8242.threadlog.core.parser.DefaultDateWeekCalculator
 import io.github.k8242.threadlog.core.parser.DefaultMessageParser
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 
 internal class TestDataGraph(
     val database: ThreadLogDatabase,
@@ -31,10 +37,26 @@ internal class TestDataGraph(
     val searchRepository: DefaultSearchRepository,
     val autoTagRuleRepository: DefaultAutoTagRuleRepository,
     val backupDataGateway: DefaultBackupDataGateway,
+    val settingsRepository: FakeDayStartSettings,
 ) {
     fun close() {
         database.close()
     }
+}
+
+/** In-memory settings, of which the repositories under test only use the day start hour. */
+internal class FakeDayStartSettings : SettingsRepository {
+    private val state = MutableStateFlow(UserSettings())
+    override val settings: Flow<UserSettings> = state
+    override suspend fun getSettings(): UserSettings = state.value
+    override suspend fun setDayStartHour(hour: Int) {
+        state.value = state.value.copy(dayStartHour = hour)
+    }
+    override suspend fun setWeekStart(weekStart: WeekStart) = Unit
+    override suspend fun setOfflineOnlyLinks(enabled: Boolean) = Unit
+    override suspend fun setShowHiddenAutoTagsInChat(show: Boolean) = Unit
+    override suspend fun setScheduledBackupCadence(cadence: BackupCadence) = Unit
+    override suspend fun updateSyncLinks(spreadsheetId: String?, mediaFolderId: String?, lastExportIso: String?) = Unit
 }
 
 internal object TestDatabaseFactory {
@@ -60,6 +82,7 @@ internal object TestDatabaseFactory {
 
         val messageParser = DefaultMessageParser()
         val dateWeekCalculator = DefaultDateWeekCalculator()
+        val settingsRepository = FakeDayStartSettings()
 
         val ftsIndexManager = FtsIndexManager(
             database = db,
@@ -82,6 +105,7 @@ internal object TestDatabaseFactory {
             hydrator = hydrator,
             messageParser = messageParser,
             dateWeekCalculator = dateWeekCalculator,
+            settingsRepository = settingsRepository,
         )
         val tagRepository = DefaultTagRepository(
             database = db,
@@ -115,6 +139,7 @@ internal object TestDatabaseFactory {
             hydrator = hydrator,
             messageParser = messageParser,
             dateWeekCalculator = dateWeekCalculator,
+            settingsRepository = settingsRepository,
         )
 
         return TestDataGraph(
@@ -127,6 +152,7 @@ internal object TestDatabaseFactory {
             searchRepository = searchRepository,
             autoTagRuleRepository = autoTagRuleRepository,
             backupDataGateway = backupDataGateway,
+            settingsRepository = settingsRepository,
         )
     }
 }

@@ -95,7 +95,6 @@ object WeeklySummaryBuilder {
         private val format: SummaryFormat,
     ) {
         private val days = calendar.days
-        private val newestDayFirst = days.reversed()
         private val dayByDate = days.associateBy { it.dateKey }
 
         val entries: List<EntryWithDetails> = allEntries
@@ -138,7 +137,7 @@ object WeeklySummaryBuilder {
             "spending_total" -> spendingTotal
             "spending_by_day" -> spendingByDay()
             "tags_summary" -> section(topTags())
-            "daily_logs" -> newestDayFirst.joinToString("\n\n", transform = ::dailyLog)
+            "daily_logs" -> days.joinToString("\n\n", transform = ::dailyLog)
             else -> null
         }
 
@@ -151,7 +150,7 @@ object WeeklySummaryBuilder {
         }
 
         /** Highlighted notes only: the daily logs already list every note. */
-        private fun topicsByDay(): String = newestDayFirst.flatMap { day ->
+        private fun topicsByDay(): String = days.flatMap { day ->
             val topics = entriesByDate[day.dateKey].orEmpty().filter { it.entry.isHighlighted }.map { it.text() }
             listOf(bullet(1, day.key)) + topics.ifEmpty { listOf(EMPTY_DAY) }.map { bullet(2, it) }
         }.joinToString("\n")
@@ -180,7 +179,7 @@ object WeeklySummaryBuilder {
             }
         }
 
-        private fun spendingByDay(): String = newestDayFirst.joinToString("\n") { day ->
+        private fun spendingByDay(): String = days.joinToString("\n") { day ->
             val items = spendingByDate[day.dateKey].orEmpty()
             val total = formatAmount(items.sumOf { it.amount }, alwaysCents = false)
             val notes = items.map { it.note }.filter { it.isNotEmpty() }.joinToString("; ")

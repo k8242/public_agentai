@@ -299,12 +299,11 @@ fun ChatDateDividers(
 
 /**
  * Floating translucent period indicator pinned at the top of the chat feed showing the currently
- * visible message's `monthLabel · weekLabel`.
+ * visible message's day and week, such as `2027 Jan 02 Sat • Week 53: Dec 28 - Jan 3`.
  */
 @Composable
 fun StickyPeriodPill(
-    monthLabel: String,
-    weekLabel: String,
+    periodLabel: String,
     modifier: Modifier = Modifier,
 ) {
     Surface(
@@ -315,7 +314,7 @@ fun StickyPeriodPill(
         shape = RoundedCornerShape(20.dp),
     ) {
         Text(
-            text = "$monthLabel \u00B7 $weekLabel",
+            text = periodLabel,
             style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.onSurface,
             maxLines = 1,

@@ -265,6 +265,7 @@ class CompanionHttpServerTest {
         )
         val tagsRes = executeJson<TagsResponseDto>(authedGet("/api/tags", token), expectedStatus = 200)
         assertThat(tagsRes.tagSortOrder).isEqualTo("MOST_USED")
+        assertThat(tagsRes.dayStartHour).isEqualTo(3)
         assertThat(tagsRes.tags.map { it.id }).contains(tagId)
 
         // 4. Upload image via POST /api/media

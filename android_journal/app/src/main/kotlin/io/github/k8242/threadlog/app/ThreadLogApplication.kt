@@ -15,6 +15,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 @HiltAndroidApp
@@ -49,6 +51,19 @@ class ThreadLogApplication : Application(), Configuration.Provider {
                 throw ce
             } catch (_: Exception) {
                 // Best-effort schedule reconciliation on startup.
+            }
+        }
+        applicationScope.launch {
+            try {
+                // Runs on every start, so notes dated by an older version or an interrupted change are moved too.
+                settingsRepository.settings
+                    .map { it.dayStartHour }
+                    .distinctUntilChanged()
+                    .collect { entryRepository.refreshJournalDates() }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Exception) {
+                // Retried on the next start.
             }
         }
         applicationScope.launch {
